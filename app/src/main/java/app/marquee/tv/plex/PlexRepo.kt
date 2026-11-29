@@ -125,23 +125,23 @@ class PlexRepo(private val store: SettingsStore) {
     suspend fun continueWatching(): List<Title> {
         val hub = runCatching { pms("/hubs/continueWatching/items?${size(20)}", 1)["Metadata"].arr }.getOrDefault(emptyList())
         val items = hub.ifEmpty { runCatching { pms("/library/onDeck?${size(20)}", 1)["Metadata"].arr }.getOrDefault(emptyList()) }
-        return items.map { map(it) }
+        return withShowIds(items.map { map(it) })
     }
 
     suspend fun recentlyAdded(): List<Title> =
-        runCatching { pms("/library/recentlyAdded?${size(30)}", 10)["Metadata"].arr.map { map(it) } }.getOrDefault(emptyList())
-            .distinctBy { it.title }
+        withShowIds(runCatching { pms("/library/recentlyAdded?${size(30)}", 10)["Metadata"].arr.map { map(it) } }.getOrDefault(emptyList())
+            .distinctBy { it.title })
 
     suspend fun search(q: String): List<Title> =
         runCatching { pms("/hubs/search?query=${q.urlEncode()}&limit=20", 1)["Hub"].arr.flatMap { it["Metadata"].arr } }
-            .getOrDefault(emptyList()).filter { (it["type"].str ?: "") in setOf("movie", "show", "episode") }.map { map(it) }
+            .getOrDefault(emptyList()).filter { (it["type"].str ?: "") in setOf("movie", "show", "episode") }.map { map(it) }.let { withShowIds(it) }
 
     data class RelatedHub(val title: String, val items: List<Title>)
 
     /** Plex's own "related" rows for a title: similar titles, more with an actor, more from the director… */
     suspend fun related(ratingKey: String): List<RelatedHub> = runCatching {
         pms("/library/metadata/$ratingKey/related?count=20", 60)["Hub"].arr.mapNotNull { h ->
-            val items = h["Metadata"].arr.map { map(it) }.filter { it.plexKey != ratingKey }
+            val items = withShowIds(h["Metadata"].arr.map { map(it) }).filter { it.plexKey != ratingKey }
             val title = h["title"].str ?: return@mapNotNull null
             if (items.size < 2) null else RelatedHub(title, items)
         }
@@ -247,6 +247,28 @@ class PlexRepo(private val store: SettingsStore) {
         val perSection = sections().flatMap { sec -> runCatching { hubs(pms("/hubs/sections/${sec.key}?count=16", 30)) }.getOrDefault(emptyList()) }
         val skipTitles = listOf("recently added", "continue watching", "on deck", "playlists")
         return (home + perSection).filter { h -> skip.none { h.id.contains(it, true) } && skipTitles.none { h.title.contains(it, true) } }.distinctBy { it.title }
+            .map { it.copy(items = withShowIds(it.items)) }
+    }
+
+    // ---------- Episodes and seasons: which show they belong to ----------
+    // Plex lists an episode (or a season) with the episode's own TMDB and IMDb numbers, not its show's. Everything
+    // that looks a title up by those numbers (TMDB, the streaming services, Plezy) wants the show, so these are
+    // filled in from the library, which is read once and kept for a few hours.
+    private var showIds: Map<String, Pair<Int?, String?>> = emptyMap()
+    private var showIdsFor = ""
+    private var showIdsAt = 0L
+
+    private suspend fun withShowIds(items: List<Title>): List<Title> {
+        if (items.none { it.isPartOfShow && it.tmdbId == null }) return items
+        val now = System.currentTimeMillis()
+        if (showIds.isEmpty() || showIdsFor != s.plexServerUri || now - showIdsAt > 6 * 3600_000L) {
+            val fresh = runCatching { libraryIndex().filter { it.mediaType == "tv" && it.plexKey != null }.associate { it.plexKey!! to (it.tmdbId to it.imdbId) } }.getOrNull()
+            if (fresh != null) { showIds = fresh; showIdsFor = s.plexServerUri; showIdsAt = now }
+        }
+        return items.map { t ->
+            val ids = if (t.isPartOfShow && t.tmdbId == null) showIds[t.plexShowKey] else null
+            if (ids == null) t else t.copy(tmdbId = ids.first, imdbId = ids.second)
+        }
     }
 
     data class Collection(val key: String, val title: String, val art: String?, val count: Int)
@@ -293,8 +315,10 @@ class PlexRepo(private val store: SettingsStore) {
     private fun map(m: JsonElement, detailed: Boolean = false): Title {
         val type = m["type"].str ?: "movie"
         val isEpisode = type == "episode"
-        val key = (if (isEpisode) m["ratingKey"].str else m["ratingKey"].str) ?: ""
-        val guids = m["Guid"].arr.mapNotNull { it["id"].str }
+        val isSeason = type == "season"
+        val key = m["ratingKey"].str ?: ""
+        // An episode's or a season's numbers are its own, not its show's: left empty here, see withShowIds.
+        val guids = if (isEpisode || isSeason) emptyList() else m["Guid"].arr.mapNotNull { it["id"].str }
         val tmdb = guids.firstOrNull { it.startsWith("tmdb://") }?.removePrefix("tmdb://")?.toIntOrNull()
         val imdb = guids.firstOrNull { it.startsWith("imdb://") }?.removePrefix("imdb://")
         val media = m["Media"][0]
@@ -322,14 +346,18 @@ class PlexRepo(private val store: SettingsStore) {
         val offset = m["viewOffset"].long ?: 0
         val rating = m["audienceRating"].dbl ?: m["rating"].dbl
         val label = ratingLabel(m["audienceRating"].dbl, m["audienceRatingImage"].str, audience = true) ?: ratingLabel(m["rating"].dbl, m["ratingImage"].str)
-        val showTitle = m["grandparentTitle"].str
-        val name = if (isEpisode && showTitle != null) showTitle else m["title"].str ?: ""
-        val epLabel = if (isEpisode) "S${m["parentIndex"].int ?: 0} E${m["index"].int ?: 0} · ${m["title"].str ?: ""}" else ""
-        val art = m["art"].str ?: m["grandparentArt"].str
-        val thumb = if (isEpisode) m["grandparentThumb"].str ?: m["thumb"].str else m["thumb"].str
+        val showTitle = if (isSeason) m["parentTitle"].str else m["grandparentTitle"].str
+        val name = if ((isEpisode || isSeason) && showTitle != null) showTitle else m["title"].str ?: ""
+        val epLabel = when {
+            isEpisode -> "S${m["parentIndex"].int ?: 0} E${m["index"].int ?: 0} · ${m["title"].str ?: ""}"
+            isSeason -> m["title"].str ?: "" // "Season 2"
+            else -> ""
+        }
+        val art = m["art"].str ?: m["grandparentArt"].str ?: m["parentArt"].str
+        val thumb = if (isEpisode) m["grandparentThumb"].str ?: m["thumb"].str else m["thumb"].str ?: m["parentThumb"].str
         return Title(
             id = "plex:$key",
-            plexGuid = (if (isEpisode) m["grandparentGuid"].str else m["guid"].str)?.takeIf { it.startsWith("plex://") },
+            plexGuid = (if (isEpisode) m["grandparentGuid"].str else if (isSeason) m["parentGuid"].str else m["guid"].str)?.takeIf { it.startsWith("plex://") },
             source = Source.PLEX,
             title = name,
             mediaType = if (type == "movie") "movie" else "tv",
@@ -353,7 +381,7 @@ class PlexRepo(private val store: SettingsStore) {
             contentRating = m["contentRating"].str ?: "",
             cast = m["Role"].arr.take(6).mapNotNull { it["tag"].str },
             badge = if (epLabel.isNotBlank()) epLabel.substringBefore(" · ") else null,
-            plexShowKey = if (isEpisode) m["grandparentRatingKey"].str else if (type == "show") key else null,
+            plexShowKey = if (isEpisode) m["grandparentRatingKey"].str else if (isSeason) m["parentRatingKey"].str else if (type == "show") key else null,
             addedAt = m["addedAt"].long ?: 0,
         )
     }

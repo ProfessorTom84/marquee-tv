@@ -6,18 +6,32 @@ import app.marquee.tv.net.Http
 import app.marquee.tv.net.arr
 import app.marquee.tv.net.get
 import app.marquee.tv.net.str
+import app.marquee.tv.net.urlEncode
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Links straight to a title inside a streaming app ("Play on Netflix" opens that show, not just Netflix), from
- * Watchmode (api.watchmode.com, optional key on the phone setup page). Looked up only when you press Play, and
- * kept for a week, so a free plan's monthly credits go a long way. Rentals, purchases and cable-login sources are
- * ignored, like everywhere else in Marquee.
+ * Links straight to a title inside a streaming app ("Play on Netflix" opens that show, not just Netflix).
+ *
+ * Two sources, asked together when you press Play and kept for a week:
+ *  - Watchmode (api.watchmode.com), when its optional key is on the phone setup page: the service's own link for
+ *    your country. Rentals, purchases and cable-login sources are ignored, like everywhere else in Marquee.
+ *  - Wikidata (query.wikidata.org), which needs no key: the title's number on Netflix, Prime Video, Disney+, Hulu,
+ *    Apple TV and Max, for the many titles whose page lists one. Marquee builds the link from the number.
  */
 class TitleLinks(private val store: SettingsStore) {
-    val ready get() = store.value.watchmodeKey.isNotBlank()
+    /** Best-first links for this title on this service. Empty when neither source knows it. */
+    suspend fun linksFor(t: Title, providerId: Int): List<String> = coroutineScope {
+        val watchmode = async { withTimeoutOrNull(4_000) { runCatching { fromWatchmode(t, providerId) }.getOrNull() }.orEmpty() }
+        val wikidata = async { withTimeoutOrNull(4_000) { runCatching { fromWikidata(t)[providerId] }.getOrNull() }.orEmpty() }
+        (watchmode.await() + wikidata.await()).map { forTv(it) }.distinct()
+    }
 
-    /** Best-first links for this title on this service: Android TV link, then Android link, then web link. */
-    suspend fun linksFor(t: Title, providerId: Int): List<String> {
+    /** Looks the title up on Wikidata ahead of time (it is free), so Play doesn't have to wait for it. */
+    suspend fun prepare(t: Title) { runCatching { fromWikidata(t) } }
+
+    private suspend fun fromWatchmode(t: Title, providerId: Int): List<String> {
         val key = store.value.watchmodeKey.trim()
         val tmdb = t.tmdbId ?: return emptyList()
         if (key.isBlank()) return emptyList()
@@ -31,7 +45,55 @@ class TitleLinks(private val store: SettingsStore) {
             .distinct()
     }
 
+    /** Service → links, from the numbers on the title's Wikidata page (found by its TMDB number). */
+    private suspend fun fromWikidata(t: Title): Map<Int, List<String>> {
+        val tmdb = t.tmdbId ?: return emptyMap()
+        val byTmdb = if (t.mediaType == "tv") "P4983" else "P4947"
+        val query = "SELECT ?p ?v WHERE { ?i wdt:$byTmdb \"$tmdb\" . VALUES ?p { ${wikidataIds.joinToString(" ") { "wdt:$it" }} } ?i ?p ?v }"
+        val found = Http.get(
+            "https://query.wikidata.org/sparql?format=json&query=${query.urlEncode()}",
+            mapOf("User-Agent" to USER_AGENT, "Accept" to "application/sparql-results+json"), cacheMinutes = 7 * 24 * 60,
+        )["results"]["bindings"].arr.mapNotNull { b ->
+            val prop = b["p"]["value"].str?.substringAfterLast('/') ?: return@mapNotNull null
+            prop to (b["v"]["value"].str ?: return@mapNotNull null)
+        }
+        return fromWikidataIds(found)
+    }
+
     companion object {
+        /** Marquee always says what it is (as it does to news sites). */
+        const val USER_AGENT = "Marquee TV launcher (title links)"
+
+        /** Wikidata's properties for a title's number on each service, in the order their links are tried. */
+        val wikidataIds = listOf("P1874", "P14462", "P8055", "P13902", "P7595", "P7596", "P6466", "P6467", "P9586", "P9751", "P8298")
+
+        private val plainId = Regex("""[A-Za-z0-9._-]+""")
+        private val maxId = Regex("""(movie|show)/[0-9a-f-]{36}""")
+
+        /** (Wikidata property, value) pairs → service → links into that service's app, best first. */
+        fun fromWikidataIds(found: List<Pair<String, String>>): Map<Int, List<String>> {
+            val out = LinkedHashMap<Int, MutableList<String>>()
+            fun add(provider: Int, vararg urls: String) { out.getOrPut(provider) { mutableListOf() } += urls }
+            found.sortedBy { wikidataIds.indexOf(it.first) }.forEach { (prop, v) ->
+                // Max's older numbers ("feature/urn:hbo:…") no longer open anything; its current ones are checked below.
+                if (prop == "P8298") { if (maxId.matches(v)) add(1899, "https://play.hbomax.com/$v", "https://play.max.com/$v"); return@forEach }
+                if (!plainId.matches(v)) return@forEach
+                when (prop) {
+                    "P1874" -> if (v.all { it.isDigit() }) add(8, "https://www.netflix.com/watch/$v")
+                    "P14462" -> add(9, "https://app.primevideo.com/detail?gti=$v", "https://watch.amazon.com/detail?gti=$v")
+                    "P8055" -> add(9, "https://app.primevideo.com/detail?asin=$v", "https://watch.amazon.com/detail?asin=$v")
+                    "P13902" -> add(337, "https://www.disneyplus.com/browse/$v")
+                    "P7595" -> add(337, "https://www.disneyplus.com/movies/-/$v")
+                    "P7596" -> add(337, "https://www.disneyplus.com/series/-/$v")
+                    "P6466" -> add(15, "https://www.hulu.com/movie/$v")
+                    "P6467" -> add(15, "https://www.hulu.com/series/$v")
+                    "P9586" -> add(350, "https://tv.apple.com/movie/$v")
+                    "P9751" -> add(350, "https://tv.apple.com/show/$v")
+                }
+            }
+            return out
+        }
+
         /** Watchmode's service names → Marquee's provider ids (TMDB's). */
         fun providerFor(watchmodeName: String): Int? {
             val n = watchmodeName.lowercase().filter { it.isLetterOrDigit() }

@@ -200,8 +200,8 @@ ${s.profiles.mapIndexed { i, pr -> "<label for=\"profile_$i\">Profile ${i + 1} n
 <label for="tmdbKey">TMDB API key or read access token</label><input type="password" id="tmdbKey" name="tmdbKey" value="${esc(s.tmdbKey)}">
 <p class="hint">Free at <a href="https://www.themoviedb.org/settings/api">themoviedb.org/settings/api</a>. Powers trending, where-to-watch and artwork.</p>
 <label for="omdbKey">OMDb API key (optional, for IMDb and Rotten Tomatoes scores)</label><input type="password" id="omdbKey" name="omdbKey" value="${esc(s.omdbKey)}">
-<label for="watchmodeKey">Watchmode API key (optional: "Play on Netflix" opens the title itself, not just the app)</label><input type="password" id="watchmodeKey" name="watchmodeKey" value="${esc(s.watchmodeKey)}">
-<p class="hint">Free at <a href="https://api.watchmode.com/">api.watchmode.com</a>. Marquee only looks a title up when you press Play, and remembers it for a week.</p>
+<label for="watchmodeKey">Watchmode API key (optional: "Play on Netflix" opens the title itself for more titles and services)</label><input type="password" id="watchmodeKey" name="watchmodeKey" value="${esc(s.watchmodeKey)}">
+<p class="hint">Free at <a href="https://api.watchmode.com/">api.watchmode.com</a>. Without a key, Marquee uses the title numbers listed on Wikidata, which cover many titles but not all. With one, it only looks a title up when you press Play, and remembers it for a week.</p>
 <p class="hint"><a href="https://www.omdbapi.com/apikey.aspx">omdbapi.com</a></p>
 
 <label for="unsplashKey">Unsplash access key (optional: real photos of where you live as the background)</label><input type="password" id="unsplashKey" name="unsplashKey" value="${esc(s.unsplashKey)}">

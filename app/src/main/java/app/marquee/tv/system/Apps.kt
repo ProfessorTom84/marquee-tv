@@ -89,20 +89,9 @@ class Apps(private val context: Context) {
 
     fun plexPlayerName(s: Settings) = if (plexPlayerPackage(s) == Providers.PLEZY_PACKAGE) "Plezy" else "Plex"
 
-    /**
-     * Plezy links: plezy://play?type=movie|show&tmdb=…|imdb=… (finds the copy on any of your servers),
-     * or plezy://play?server=<machine id>&id=<rating key>. Shows resume at the next episode.
-     */
+    /** Plays a Plex item in Plezy through its plezy://play link. False when this Plezy doesn't take links. */
     private fun openPlezy(title: Title, s: Settings): Boolean {
-        val params = mutableListOf<String>()
-        val kind = if (title.mediaType == "tv") "show" else "movie"
-        when {
-            title.tmdbId != null -> params += listOf("type=$kind", "tmdb=${title.tmdbId}")
-            title.imdbId != null -> params += listOf("type=$kind", "imdb=${title.imdbId}")
-            title.plexKey != null && s.plexMachineId.isNotBlank() -> params += listOf("server=${s.plexMachineId}", "id=${title.plexKey}")
-            else -> return false
-        }
-        val uri = Uri.parse("plezy://play?" + params.joinToString("&"))
+        val uri = Uri.parse(plezyLink(title, s.plexMachineId) ?: return false)
         return runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(Providers.PLEZY_PACKAGE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true
         }.getOrDefault(false)
@@ -138,20 +127,25 @@ class Apps(private val context: Context) {
     }
 
     /**
-     * Opens the title itself inside the service's app when Watchmode knows its link (looked up on Play, then kept
-     * for a week); otherwise opens the app and says what to search for, as before.
+     * Opens the title itself inside the service's app when a link to it is known (see TitleLinks); otherwise opens
+     * the app and says what to search for.
      */
     private fun openInService(title: Title, a: Availability, providerId: Int, pkg: String) {
         fun fallback() { launch(pkg); toast("Opening ${a.name}. Search for \"${title.title}\"") }
         val links = titleLinks
-        if (links == null || !links.ready || title.tmdbId == null) return fallback()
+        if (links == null || title.tmdbId == null) return fallback()
         scope.launch {
-            val urls = kotlinx.coroutines.withTimeoutOrNull(4_000) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { links.linksFor(title, providerId) }.getOrDefault(emptyList()) }
-            }.orEmpty()
-            for (u in urls) if (openLink(app.marquee.tv.links.TitleLinks.forTv(u), pkg)) return@launch
+            val urls = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { links.linksFor(title, providerId) }.getOrDefault(emptyList()) }
+            for (u in urls) if (openLink(u, pkg)) return@launch
             fallback()
         }
+    }
+
+    /** Called when a title's page opens: has the link ready by the time Play is pressed. */
+    fun prepare(title: Title, a: Availability?) {
+        val links = titleLinks ?: return
+        if (a?.providerId == null || title.tmdbId == null || title.youtubeId != null) return
+        scope.launch { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { links.prepare(title) } }
     }
 
     /** Opens a link in one specific app, if that app says it can handle it. */
@@ -171,6 +165,22 @@ class Apps(private val context: Context) {
     fun toast(msg: String) = Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
 
     companion object {
+        /**
+         * Plezy's link for a Plex item (its README, "plezy:// links"). The item itself on your server when Marquee
+         * knows it, so an episode from Continue watching resumes that episode; otherwise the movie or show by its
+         * TMDB or IMDb number, which Plezy looks up on whichever server has it (a show resumes at the next episode).
+         */
+        fun plezyLink(title: Title, machineId: String): String? {
+            val kind = if (title.mediaType == "tv") "show" else "movie"
+            val params = when {
+                title.plexKey != null && machineId.isNotBlank() -> listOf("server=$machineId", "id=${title.plexKey}")
+                title.tmdbId != null -> listOf("type=$kind", "tmdb=${title.tmdbId}")
+                title.imdbId != null && Regex("tt\\d+").matches(title.imdbId) -> listOf("type=$kind", "imdb=${title.imdbId}")
+                else -> return null
+            }
+            return "plezy://play?" + params.joinToString("&")
+        }
+
         val stockLaunchers = setOf(
             "com.google.android.apps.tv.launcherx", "com.google.android.tvlauncher", "com.google.android.leanbacklauncher",
         )

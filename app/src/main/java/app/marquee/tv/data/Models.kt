@@ -59,6 +59,8 @@ data class Title(
     val addedAt: Long = 0, // Plex: when it arrived on your server (epoch seconds)
 ) {
     val isElsewhere get() = availability.isEmpty() && elsewhere.isNotEmpty()
+    /** A Plex episode or season, shown under its show's name; plexKey is the episode or season itself. */
+    val isPartOfShow get() = plexShowKey != null && plexShowKey != plexKey
     val bestAvailability get() = availability.maxByOrNull { it.score }
     val metaLine: String
         get() = listOfNotNull(ratingLabel, bestAvailability?.let { availabilityPhrase(it) }).joinToString(" · ")

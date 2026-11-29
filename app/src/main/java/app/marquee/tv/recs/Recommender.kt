@@ -405,11 +405,13 @@ class Recommender(
         }.awaitAll()
     }
 
-    suspend fun detail(t: Title): DetailData = coroutineScope {
+    suspend fun detail(first: Title): DetailData = coroutineScope {
+        val plexKey = if (first.mediaType == "tv") first.plexShowKey ?: first.plexKey else first.plexKey
+        val plexDetail = async { plexKey?.let { plex.details(it) } }
+        // An episode or season that arrived without its show's numbers: take them from the show on Plex.
+        val t = if (first.tmdbId == null && first.isPartOfShow) plexDetail.await()?.let { first.copy(tmdbId = it.tmdbId, imdbId = first.imdbId ?: it.imdbId) } ?: first else first
         var title = t
         val tmdbOn = tmdb.ready && t.tmdbId != null
-        val plexKey = if (t.mediaType == "tv") t.plexShowKey ?: t.plexKey else t.plexKey
-        val plexDetail = async { plexKey?.let { plex.details(it) } }
         val extras = async { if (tmdbOn) runCatching { tmdb.extras(t.mediaType, t.tmdbId!!) }.getOrNull() else null }
         val info = async { if (tmdbOn) runCatching { tmdb.watchInfo(t.mediaType, t.tmdbId!!) }.getOrNull() else null }
         val trailer = async { (if (s.plexReady && plexKey != null) plex.trailerUrl(plexKey) else null) ?: plex.officialTrailer(t) }

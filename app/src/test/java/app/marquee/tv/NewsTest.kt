@@ -71,6 +71,8 @@ class NewsTest {
         assertNull(NewsFeeds.nearestStation(Double.NaN, Double.NaN))
         NewsCategory.entries.filter { it != NewsCategory.LOCAL && it != NewsCategory.STATE }
             .forEach { assertTrue(it.name, NewsFeeds.feedsFor(it, brooklyn, "New York").size >= 3) }
+        // The economy has its own row, led by public radio's economics desks.
+        assertEquals(listOf("Marketplace", "NPR", "PBS NewsHour"), NewsFeeds.feedsFor(NewsCategory.ECONOMY, brooklyn, "New York").map { it.first })
     }
 
     @Test fun mixIsNewestFirstWithoutRepeatedLinks() {

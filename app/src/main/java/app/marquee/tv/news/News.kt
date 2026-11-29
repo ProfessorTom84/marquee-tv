@@ -19,7 +19,7 @@ import java.time.format.DateTimeFormatter
 data class Headline(val title: String, val source: String, val link: String, val published: Instant?, val image: String? = null)
 
 enum class NewsCategory(val label: String) {
-    LOCAL("Local"), STATE("State"), NATIONAL("National"), POLITICS("Politics"), TECH("Tech"), BUSINESS("Business")
+    LOCAL("Local"), STATE("State"), NATIONAL("National"), ECONOMY("Economy"), POLITICS("Politics"), TECH("Tech"), BUSINESS("Business")
 }
 
 /** A story Marquee has already opened and read: it's only shown once that worked, so every one opens on the TV. */
@@ -49,6 +49,12 @@ object NewsFeeds {
             "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/nation",
             "BBC News" to "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml",
         ),
+        // The economy as it reaches people (jobs, prices, housing), led by public radio's economics desks.
+        NewsCategory.ECONOMY to listOf(
+            "Marketplace" to "https://www.marketplace.org/feed/",
+            "NPR" to "https://feeds.npr.org/1017/rss.xml",
+            "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/economy",
+        ),
         NewsCategory.POLITICS to listOf(
             "CBS News" to "https://www.cbsnews.com/latest/rss/politics",
             "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/politics",
@@ -64,7 +70,8 @@ object NewsFeeds {
         NewsCategory.BUSINESS to listOf(
             "CBS News" to "https://www.cbsnews.com/latest/rss/moneywatch",
             "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/business",
-            "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/economy",
+            "NPR" to "https://feeds.npr.org/1006/rss.xml",
+            "BBC News" to "https://feeds.bbci.co.uk/news/business/rss.xml",
         ),
     )
 
@@ -279,7 +286,7 @@ object NewsBuilder {
 
         // A story belongs to one row: the most specific category that has it keeps it.
         val claimed = mutableListOf<Set<String>>(); val links = mutableSetOf<String>()
-        val assigned = listOf(NewsCategory.LOCAL, NewsCategory.STATE, NewsCategory.POLITICS, NewsCategory.TECH, NewsCategory.BUSINESS, NewsCategory.NATIONAL)
+        val assigned = listOf(NewsCategory.LOCAL, NewsCategory.STATE, NewsCategory.ECONOMY, NewsCategory.POLITICS, NewsCategory.TECH, NewsCategory.BUSINESS, NewsCategory.NATIONAL)
             .associateWith { cat ->
                 candidates[cat].orEmpty().filter { h ->
                     val k = NewsFeeds.subject(h.title)
