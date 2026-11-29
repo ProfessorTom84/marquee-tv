@@ -596,7 +596,7 @@ fun AmbientContent(art: List<String>, weather: app.marquee.tv.weather.Weather?, 
         Modifier.fillMaxSize()
             .then(if (interactive) Modifier.onPreviewKeyEvent { if (it.type == KeyEventType.KeyUp) onWake(); true } else Modifier),
     ) {
-        if (art.isNotEmpty() && runCatching { !app.marquee.tv.MarqueeApp.instance.store.value.ambientScene }.getOrDefault(true)) Slideshow(art, onIndex = { index = it }) else WeatherBackdrop(weather, orbs = true)
+        if (art.isNotEmpty() && runCatching { !app.marquee.tv.MarqueeApp.instance.store.value.ambientScene }.getOrDefault(true)) Slideshow(art, onIndex = { index = it }) else WeatherBackdrop(weather, orbs = true, at = now)
         Scrim(Brush.horizontalGradient(0f to Color(0xBF03040A), 0.45f to Color(0x3303040A), 0.7f to Color.Transparent))
         Scrim(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color(0xB303040A)))
         GrainOverlay(0.05f)

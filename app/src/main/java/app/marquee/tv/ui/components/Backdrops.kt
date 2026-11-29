@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import app.marquee.tv.weather.Sky
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
-import java.time.LocalTime
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -79,6 +78,7 @@ fun WeatherBackdrop(
     weather: app.marquee.tv.weather.Weather?, modifier: Modifier = Modifier,
     overlay: androidx.compose.ui.graphics.Brush? = null, grain: Boolean = false, sideScrim: androidx.compose.ui.graphics.Brush? = null,
     orbs: Boolean = false, // sun & moon discs only where no UI sits over the sky (Ambient)
+    at: java.time.LocalDateTime? = null, // the moment to paint, from a caller that already keeps a clock (or a test); null: the real one
 ) {
     // The performance check's "sky switched off" steps: a plain dark background instead.
     if (app.marquee.tv.system.PerfCheck.liteLevel >= 1) { Box(modifier.fillMaxSize().background(Color(0xFF07060B))); return }
@@ -88,11 +88,14 @@ fun WeatherBackdrop(
     // run to run, except in the step that measures it, which fills the sky with birds.
     val checking = app.marquee.tv.system.PerfCheck.phase.collectAsState().value is app.marquee.tv.system.PerfCheck.Phase.Running
     // Re-read the clock every minute so the sky follows the sun through the day.
-    val now by androidx.compose.runtime.produceState(LocalTime.now()) { while (true) { delay(30_000); value = LocalTime.now() } }
+    val ticking by androidx.compose.runtime.produceState(java.time.LocalDateTime.now(), at == null) {
+        while (at == null) { delay(30_000); value = java.time.LocalDateTime.now() }
+    }
+    val moment = at ?: ticking
     LiveSky(
         weather?.sky, weather?.isDay, modifier,
         windKph = weather?.windKph ?: 0.0, sunrise = weather?.sunrise, sunset = weather?.sunset,
-        latitude = s?.latitude ?: Double.NaN, longitude = s?.longitude ?: Double.NaN, now = now, overlay = overlay, grain = grain, sideScrim = sideScrim, orbs = orbs,
+        latitude = s?.latitude ?: Double.NaN, longitude = s?.longitude ?: Double.NaN, date = moment.toLocalDate(), now = moment.toLocalTime(), overlay = overlay, grain = grain, sideScrim = sideScrim, orbs = orbs,
         wildlife = (s?.wildlife ?: true) && !checking, parade = app.marquee.tv.system.PerfCheck.wildlife,
     )
 }

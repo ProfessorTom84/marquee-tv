@@ -126,7 +126,11 @@ class ScreenshotTest {
         }
     }
 
+    /** The sky behind the clock is painted for the same pinned moment the clock shows, as a still frame. */
     @Test fun ambient() = paparazzi.snapshot {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+        app.marquee.tv.ui.components.SkyRendering.synchronous = true
+        app.marquee.tv.ui.components.SkyRendering.stillTime = 40f
         MarqueeTheme { AmbientContent(emptyList(), weather, interactive = true, now = java.time.LocalDateTime.of(2026, 10, 30, 19, 42)) }
     }
 
