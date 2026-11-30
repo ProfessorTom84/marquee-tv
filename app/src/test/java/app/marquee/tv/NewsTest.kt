@@ -72,13 +72,35 @@ class NewsTest {
         NewsCategory.entries.filter { it != NewsCategory.LOCAL && it != NewsCategory.STATE }
             .forEach { assertTrue(it.name, NewsFeeds.feedsFor(it, brooklyn, "New York").size >= 3) }
         // The economy has its own row, led by public radio's economics desks.
-        assertEquals(listOf("Marketplace", "NPR", "PBS NewsHour"), NewsFeeds.feedsFor(NewsCategory.ECONOMY, brooklyn, "New York").map { it.first })
+        assertEquals(listOf("Marketplace", "NPR", "PBS NewsHour", "CNN"), NewsFeeds.feedsFor(NewsCategory.ECONOMY, brooklyn, "New York").map { it.first })
+        // Public media leads every national row, and nothing is asked of Fox or the BBC.
+        NewsFeeds.national("US").forEach { (cat, feeds) ->
+            assertTrue(cat.name, feeds.first().first in setOf("NPR", "Marketplace"))
+            feeds.forEach { (name, url) -> assertTrue(url, !NewsFeeds.isUnwanted(name, url)) }
+        }
     }
 
-    @Test fun mixIsNewestFirstWithoutRepeatedLinks() {
+    @Test fun foxAndTheBbcAreNeverShown() {
+        // By the outlet's name (as a search gives it) or by the story's address, national or local station.
+        listOf(
+            "Fox News" to "https://www.foxnews.com/politics/x", "FOX 5 New York" to "https://www.fox5ny.com/news/x", "Local news" to "https://www.foxbusiness.com/markets/x",
+            "KTVU FOX 2" to "https://www.ktvu.com/news/x", "BBC" to "https://www.bbc.com/news/articles/x", "Local news" to "https://www.bbc.co.uk/news/x",
+            "State news" to "https://feeds.bbci.co.uk/news/x",
+        ).forEach { (source, link) -> assertTrue("$source $link", NewsFeeds.isUnwanted(source, link)) }
+        listOf(
+            "NPR" to "https://www.npr.org/2026/11/30/x", "CNN" to "https://www.cnn.com/2026/11/30/us/x", "The Guardian" to "https://www.theguardian.com/us-news/x",
+            "Foxborough Reporter" to "https://www.thesunchronicle.com/foxboro_reporter/x", "CBS News" to "https://www.cbsnews.com/news/fox-river-flooding/",
+        ).forEach { (source, link) -> assertTrue("$source $link", !NewsFeeds.isUnwanted(source, link)) }
+    }
+
+    @Test fun aRowDrawsOnEveryOutletInTurn() {
         fun h(t: String, min: Long, link: String) = Headline(t, "S", link, Instant.parse("2026-11-12T12:00:00Z").plusSeconds(min * 60))
-        val out = NewsFeeds.mix(listOf(listOf(h("old", 1, "https://a/1"), h("new", 9, "https://a/2")), listOf(h("same link", 5, "https://a/1"))), 10)
-        assertEquals(listOf("new", "old"), out.map { it.title })
+        val busy = listOf(h("wire 1", 50, "https://a/1"), h("wire 2", 51, "https://a/2"), h("wire 3", 52, "https://a/3"))
+        val publicRadio = listOf(h("radio old", 1, "https://b/1"), h("radio new", 9, "https://b/2"))
+        // The outlet listed first leads; each gives its newest before anyone gives a second; a repeated link is dropped.
+        val out = NewsFeeds.blend(listOf(publicRadio, busy, listOf(h("same link", 5, "https://a/3"))), 10)
+        assertEquals(listOf("radio new", "wire 3", "radio old", "wire 2", "wire 1"), out.map { it.title })
+        assertEquals(2, NewsFeeds.blend(listOf(publicRadio, busy), 2).size)
     }
 
     @Test fun oneStoryPerTopic() {

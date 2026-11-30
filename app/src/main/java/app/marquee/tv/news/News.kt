@@ -41,39 +41,69 @@ object NewsFeeds {
     /** Marquee always says what it is. A site that turns it away is simply never shown. */
     const val USER_AGENT = "Marquee TV launcher (news reader)"
 
-    /** Feeds whose links go straight to the story (not to an aggregator's page), by category. */
-    val national: Map<NewsCategory, List<Pair<String, String>>> = mapOf(
+    /**
+     * Feeds whose links go straight to the story, by category. Public media first (NPR, PBS NewsHour, Marketplace,
+     * ProPublica, Stateline, KFF Health News): [blend] takes a story from each feed in turn, in this order. CNN has
+     * no feed of its own any more, so its stories come from a news search limited to cnn.com; a search wanders, so
+     * "#only=/economy/" after a feed's address keeps just the stories from that section of the site.
+     */
+    fun national(region: String): Map<NewsCategory, List<Pair<String, String>>> = mapOf(
         NewsCategory.NATIONAL to listOf(
-            "CBS News" to "https://www.cbsnews.com/latest/rss/us",
-            "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/us-news",
+            "NPR" to "https://feeds.npr.org/1003/rss.xml",
             "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/nation",
-            "BBC News" to "https://feeds.bbci.co.uk/news/world/us_and_canada/rss.xml",
+            "ProPublica" to "https://www.propublica.org/feeds/propublica/main",
+            "CNN" to search("site:cnn.com", region),
+            "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/us-news",
+            "Stateline" to "https://stateline.org/feed/",
+            "CBS News" to "https://www.cbsnews.com/latest/rss/us",
+            "The Guardian" to "https://www.theguardian.com/us-news/rss",
+            "KFF Health News" to "https://kffhealthnews.org/feed/",
+            "ABC News" to "https://abcnews.go.com/abcnews/usheadlines",
         ),
         // The economy as it reaches people (jobs, prices, housing), led by public radio's economics desks.
         NewsCategory.ECONOMY to listOf(
             "Marketplace" to "https://www.marketplace.org/feed/",
             "NPR" to "https://feeds.npr.org/1017/rss.xml",
             "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/economy",
+            "CNN" to search("site:cnn.com economy", region) + "#only=/economy/",
         ),
         NewsCategory.POLITICS to listOf(
-            "CBS News" to "https://www.cbsnews.com/latest/rss/politics",
-            "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/politics",
+            "NPR" to "https://feeds.npr.org/1014/rss.xml",
             "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/politics",
+            "CNN" to search("site:cnn.com politics", region) + "#only=/politics/",
+            "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/politics",
+            "CBS News" to "https://www.cbsnews.com/latest/rss/politics",
+            "The Guardian" to "https://www.theguardian.com/us-news/us-politics/rss",
         ),
         NewsCategory.TECH to listOf(
+            "NPR" to "https://feeds.npr.org/1019/rss.xml",
             "Ars Technica" to "https://feeds.arstechnica.com/arstechnica/index",
             "TechCrunch" to "https://techcrunch.com/feed/",
-            "BBC News" to "https://feeds.bbci.co.uk/news/technology/rss.xml",
-            "CBS News" to "https://www.cbsnews.com/latest/rss/technology",
             "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/tech",
+            "The Guardian" to "https://www.theguardian.com/us/technology/rss",
+            "CBS News" to "https://www.cbsnews.com/latest/rss/technology",
+            "ABC News" to "https://abcnews.go.com/abcnews/technologyheadlines",
         ),
         NewsCategory.BUSINESS to listOf(
-            "CBS News" to "https://www.cbsnews.com/latest/rss/moneywatch",
-            "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/business",
             "NPR" to "https://feeds.npr.org/1006/rss.xml",
-            "BBC News" to "https://feeds.bbci.co.uk/news/business/rss.xml",
+            "NBC News" to "https://feeds.nbcnews.com/nbcnews/public/business",
+            "CBS News" to "https://www.cbsnews.com/latest/rss/moneywatch",
+            "The Guardian" to "https://www.theguardian.com/us/business/rss",
+            "ABC News" to "https://abcnews.go.com/abcnews/moneyheadlines",
         ),
     )
+
+    /**
+     * Outlets that are never shown, whichever feed or search a story arrived by: Fox (its national channels and
+     * its local stations) and the BBC.
+     */
+    private val unwantedName = Regex("\\b(fox|bbc)\\b", RegexOption.IGNORE_CASE)
+    private val unwantedSite = Regex("^((my)?fox(?!boro)[a-z0-9]*|bbc|bbci)$")
+    fun isUnwanted(source: String, link: String): Boolean {
+        if (unwantedName.containsMatchIn(source)) return true
+        val host = runCatching { java.net.URI(link).host }.getOrNull()?.lowercase() ?: return false
+        return host.split('.').any { unwantedSite.matches(it) }
+    }
 
     /** CBS's local newsrooms, each with its own local-news feed. */
     class Station(val slug: String, val name: String, val lat: Double, val lon: Double)
@@ -114,7 +144,7 @@ object NewsFeeds {
             "State news" to search("\"$state\" governor", s.region),
             "State news" to search("\"$state\" legislature", s.region),
         )
-        else -> national[cat].orEmpty()
+        else -> national(s.region)[cat].orEmpty()
     }
 
     /** Stories from the last [RECENT_HOURS] fill the rows; older ones (never past [OLDEST_HOURS]) only top up a row with fewer than [MIN_ROW]. */
@@ -166,9 +196,17 @@ object NewsFeeds {
         return media ?: Regex("<News:Image>(.*?)</News:Image>").find(item)?.groupValues?.get(1)?.let(::clean)
     }
 
-    /** Several outlets' headlines as one list, newest first. (Repeats of a topic are dropped later, once a story has read.) */
-    fun mix(lists: List<List<Headline>>, max: Int): List<Headline> =
-        lists.flatten().distinctBy { it.link }.sortedByDescending { it.published ?: Instant.EPOCH }.take(max)
+    /**
+     * Several outlets' headlines as one list: each outlet's newest, in the order the outlets are listed, then each
+     * one's second newest, and so on. So a row draws on every outlet rather than on whichever publishes most often.
+     * (Repeats of a topic are dropped later, once a story has read.)
+     */
+    fun blend(lists: List<List<Headline>>, max: Int): List<Headline> {
+        val sorted = lists.map { l -> l.sortedByDescending { it.published ?: Instant.EPOCH } }
+        val out = LinkedHashMap<String, Headline>()
+        for (i in 0 until (sorted.maxOfOrNull { it.size } ?: 0)) sorted.forEach { l -> l.getOrNull(i)?.let { out.putIfAbsent(it.link, it) } }
+        return out.values.take(max)
+    }
 
     // ---- One story per topic ----
     /** Words that say nothing about what a headline is about, or that are in half the day's headlines. */
@@ -278,9 +316,13 @@ object NewsBuilder {
         val candidates = NewsCategory.entries.map { cat ->
             async {
                 val lists = NewsFeeds.feedsFor(cat, s, state).map { (label, url) ->
-                    async { runCatching { NewsFeeds.parse(Http.getText(url, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20), label) }.getOrDefault(emptyList()) }
+                    async {
+                        val only = url.substringAfter("#only=", "")
+                        runCatching { NewsFeeds.parse(Http.getText(url.substringBefore("#only="), mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20), label) }
+                            .getOrDefault(emptyList()).filter { only.isEmpty() || it.link.contains(only) }
+                    }
                 }.awaitAll()
-                cat to NewsFeeds.mix(lists, 60).filter { NewsFeeds.isStoryLink(it.link) && (it.published == null || it.published.isAfter(fresh)) }
+                cat to NewsFeeds.blend(lists.map { l -> l.filter { NewsFeeds.isStoryLink(it.link) && !NewsFeeds.isUnwanted(it.source, it.link) && (it.published == null || it.published.isAfter(fresh)) } }, 80)
             }
         }.awaitAll().toMap()
 
@@ -332,7 +374,7 @@ object NewsBuilder {
             if (batch.isEmpty()) break
             tried += batch.size
             batch.map { (h, t) -> async { gate.withPermit { Triple(h, t, ArticleReader.read(h.link)) } } }.awaitAll().forEach { (h, t, a) ->
-                if (a != null) {
+                if (a != null && !NewsFeeds.isUnwanted(a.site, h.link)) {
                     have += t
                     out += Story(
                         cat, h.title, h.source.takeIf { it != "Local news" && it != "State news" } ?: a.site, h.link, h.published?.toEpochMilli(),
