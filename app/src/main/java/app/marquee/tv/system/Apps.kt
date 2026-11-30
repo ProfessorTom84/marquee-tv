@@ -156,6 +156,19 @@ class Apps(private val context: Context) {
         return runCatching { context.startActivity(i); true }.getOrDefault(false)
     }
 
+    /**
+     * Opens a web page as its site serves it: in the TV's browser app when there is one (your own browser, set up
+     * your way), otherwise in Android's built-in web view. Google TV's placeholder that only says "no app can open
+     * this" doesn't count as a browser.
+     */
+    fun openWebPage(url: String) {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val handler = view.resolveActivity(pm)?.packageName
+        val real = handler != null && handler != context.packageName && !handler.contains("stubs") && handler != "android"
+        if (real && runCatching { context.startActivity(view); true }.getOrDefault(false)) return
+        runCatching { app.marquee.tv.news.WebPageActivity.start(context, url) }.onFailure { toast("Couldn't open the page") }
+    }
+
     /** Opens Google TV's own settings (or a specific page of them). */
     fun openSystemSettings(action: String = android.provider.Settings.ACTION_SETTINGS) {
         val ok = runCatching { context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)

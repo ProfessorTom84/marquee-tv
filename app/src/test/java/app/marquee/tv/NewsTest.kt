@@ -100,7 +100,8 @@ class NewsTest {
         // What opens on the TV is the Times' summary and where the rest is: nothing taken from the story's page.
         val a = NewsFeeds.preview(h)
         assertEquals("Heavy rain is expected through Tuesday.", a.blocks[0].text)
-        assertTrue(a.blocks[1].text.contains("nytimes.com, for subscribers"))
+        assertTrue(a.blocks[1].text.contains("Press OK to open the story's own page at nytimes.com"))
+        assertTrue(NewsFeeds.isSummaryOnly(h.link) && !NewsFeeds.isSummaryOnly("https://www.npr.org/x"))
         assertEquals(2, a.blocks.size)
     }
 

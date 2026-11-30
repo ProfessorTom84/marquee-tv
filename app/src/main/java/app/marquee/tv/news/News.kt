@@ -70,6 +70,8 @@ object NewsFeeds {
     private fun nyt(section: String, key: String) =
         "https://api.nytimes.com/svc/topstories/v2/${section.substringBefore('#')}.json?api-key=${key.urlEncode()}" + section.substringAfter('#', "").let { if (it.isEmpty()) "" else "#$it" }
     fun isNyt(url: String) = url.startsWith("https://api.nytimes.com/")
+    /** A story Marquee shows only as its summary: OK opens the story's own page in a browser. */
+    fun isSummaryOnly(link: String) = link.startsWith("https://www.nytimes.com/")
 
     /** The Times' own list of a section's top stories. Each comes with a summary; the story itself is for subscribers. */
     fun parseNyt(json: String): List<Headline> = Http.json.parseToJsonElement(json)["results"].arr.mapNotNull { r ->
@@ -84,7 +86,7 @@ object NewsFeeds {
     /** What opens on the TV for such a story: the summary, and where the rest is. Never a page Marquee fetched. */
     fun preview(h: Headline) = Article(
         h.title, h.source, h.byline, h.published?.toString().orEmpty(), h.image,
-        listOf(Article.Block.para(h.summary), Article.Block.para("This is the summary ${h.source} publishes with the headline. The full story is at nytimes.com, for subscribers.")),
+        listOf(Article.Block.para(h.summary), Article.Block.para("This is the summary ${h.source} publishes with the headline. Press OK to open the story's own page at nytimes.com, which is for subscribers.")),
         h.link,
     )
 

@@ -62,12 +62,12 @@ fun ArticleScreen(vm: MarqueeVm, @Suppress("UNUSED_PARAMETER") nav: Nav, story: 
         val a = vm.readArticle(story.link)
         if (a == null) failed = true else article = a
     }
-    ArticleContent(story, article, failed)
+    ArticleContent(story, article, failed, onOpenPage = if (NewsFeeds.isSummaryOnly(story.link)) { { vm.app.apps.openWebPage(story.link) } } else null)
 }
 
 /** What the reader shows (separate from the loading, so it can be previewed and tested). */
 @Composable
-fun ArticleContent(headline: Story, article: Article?, failed: Boolean) {
+fun ArticleContent(headline: Story, article: Article?, failed: Boolean, onOpenPage: (() -> Unit)? = null) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
@@ -82,6 +82,7 @@ fun ArticleContent(headline: Story, article: Article?, failed: Boolean) {
             when (e.key) {
                 Key.DirectionDown, Key.PageDown -> { scope.launch { list.animateScrollBy(step) }; true }
                 Key.DirectionUp, Key.PageUp -> { scope.launch { list.animateScrollBy(-step) }; true }
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> if (onOpenPage != null) { onOpenPage(); true } else false
                 else -> false
             }
         },
@@ -120,7 +121,7 @@ fun ArticleContent(headline: Story, article: Article?, failed: Boolean) {
             }
         }
         Text(
-            "▲ ▼ to scroll · Back to close", style = T.sans(9.sp, FontWeight.Bold, C.TextMute),
+            if (onOpenPage != null) "OK to open the story's page · Back to close" else "▲ ▼ to scroll · Back to close", style = T.sans(9.sp, FontWeight.Bold, C.TextMute),
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 16.dp)
                 .background(C.Ink.copy(alpha = 0.85f), RoundedCornerShape(50)).padding(horizontal = 12.dp, vertical = 5.dp),
         )
