@@ -80,6 +80,30 @@ class NewsTest {
         }
     }
 
+    @Test fun theTimesComesAsHeadlinesWithSummaries() {
+        // Only with its key, and then third in each row, after the first two public-media outlets.
+        assertTrue(NewsFeeds.national("US").values.flatten().none { NewsFeeds.isNyt(it.second) })
+        val withKey = NewsFeeds.national("US", "k1")
+        NewsCategory.entries.filter { it != NewsCategory.LOCAL && it != NewsCategory.STATE }.forEach { assertEquals(it.name, NewsFeeds.NYT, withKey[it]!![2].first) }
+        assertEquals("https://api.nytimes.com/svc/topstories/v2/business.json?api-key=k1#only=/economy/", withKey[NewsCategory.ECONOMY]!![2].second)
+
+        val list = NewsFeeds.parseNyt("""{"status":"OK","results":[
+            {"section":"us","title":"A Storm Reaches the Coast","abstract":"Heavy rain is expected through Tuesday.","url":"https://www.nytimes.com/2026/11/30/us/storm.html",
+             "byline":"By Jane Doe","published_date":"2026-11-30T16:49:17-05:00",
+             "multimedia":[{"url":"https://static01.nyt.com/s.jpg","width":150},{"url":"https://static01.nyt.com/l.jpg","width":2048}]},
+            {"title":"No summary","abstract":"","url":"https://www.nytimes.com/2026/11/30/us/x.html","multimedia":null},
+            {"title":"Somewhere else","abstract":"x","url":"https://example.com/x"}]}""")
+        assertEquals(1, list.size)
+        val h = list[0]
+        assertEquals(listOf("A Storm Reaches the Coast", NewsFeeds.NYT, "Jane Doe", "https://static01.nyt.com/l.jpg"), listOf(h.title, h.source, h.byline, h.image))
+        assertEquals(Instant.parse("2026-11-30T21:49:17Z"), h.published)
+        // What opens on the TV is the Times' summary and where the rest is: nothing taken from the story's page.
+        val a = NewsFeeds.preview(h)
+        assertEquals("Heavy rain is expected through Tuesday.", a.blocks[0].text)
+        assertTrue(a.blocks[1].text.contains("nytimes.com, for subscribers"))
+        assertEquals(2, a.blocks.size)
+    }
+
     @Test fun foxAndTheBbcAreNeverShown() {
         // By the outlet's name (as a search gives it) or by the story's address, national or local station.
         listOf(

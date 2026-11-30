@@ -3,6 +3,10 @@ package app.marquee.tv.news
 import app.marquee.tv.data.Settings
 import app.marquee.tv.data.SettingsStore
 import app.marquee.tv.net.Http
+import app.marquee.tv.net.arr
+import app.marquee.tv.net.get
+import app.marquee.tv.net.int
+import app.marquee.tv.net.str
 import app.marquee.tv.net.urlEncode
 import app.marquee.tv.weather.WeatherRepo
 import kotlinx.coroutines.async
@@ -16,7 +20,11 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 /** A headline as it comes from a feed, before Marquee has checked that the story can be read on the TV. */
-data class Headline(val title: String, val source: String, val link: String, val published: Instant?, val image: String? = null)
+/** [summary] is set for an outlet that publishes its headlines with a summary and keeps the story itself for subscribers (the New York Times). */
+data class Headline(
+    val title: String, val source: String, val link: String, val published: Instant?, val image: String? = null,
+    val summary: String = "", val byline: String = "",
+)
 
 enum class NewsCategory(val label: String) {
     LOCAL("Local"), STATE("State"), NATIONAL("National"), ECONOMY("Economy"), POLITICS("Politics"), TECH("Tech"), BUSINESS("Business")
@@ -47,7 +55,40 @@ object NewsFeeds {
      * no feed of its own any more, so its stories come from a news search limited to cnn.com; a search wanders, so
      * "#only=/economy/" after a feed's address keeps just the stories from that section of the site.
      */
-    fun national(region: String): Map<NewsCategory, List<Pair<String, String>>> = mapOf(
+    fun national(region: String, nytKey: String = ""): Map<NewsCategory, List<Pair<String, String>>> =
+        outlets(region).mapValues { (cat, feeds) ->
+            val times = nytSections[cat]?.takeIf { nytKey.isNotBlank() }?.let { NYT to nyt(it, nytKey.trim()) } ?: return@mapValues feeds
+            feeds.take(2) + times + feeds.drop(2) // after the first two public-media outlets
+        }
+
+    // ---- The New York Times: headlines, pictures and summaries from its own Top Stories service (free key) ----
+    const val NYT = "The New York Times"
+    private val nytSections = mapOf(
+        NewsCategory.NATIONAL to "us", NewsCategory.POLITICS to "politics", NewsCategory.ECONOMY to "business#only=/economy/",
+        NewsCategory.TECH to "technology", NewsCategory.BUSINESS to "business",
+    )
+    private fun nyt(section: String, key: String) =
+        "https://api.nytimes.com/svc/topstories/v2/${section.substringBefore('#')}.json?api-key=${key.urlEncode()}" + section.substringAfter('#', "").let { if (it.isEmpty()) "" else "#$it" }
+    fun isNyt(url: String) = url.startsWith("https://api.nytimes.com/")
+
+    /** The Times' own list of a section's top stories. Each comes with a summary; the story itself is for subscribers. */
+    fun parseNyt(json: String): List<Headline> = Http.json.parseToJsonElement(json)["results"].arr.mapNotNull { r ->
+        val title = r["title"].str?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val link = r["url"].str?.takeIf { it.startsWith("https://www.nytimes.com/") } ?: return@mapNotNull null
+        val summary = r["abstract"].str?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val picture = r["multimedia"].arr.maxByOrNull { it["width"].int ?: 0 }?.get("url")?.str
+        val at = r["published_date"].str?.let { d -> runCatching { java.time.OffsetDateTime.parse(d).toInstant() }.getOrNull() }
+        Headline(title, NYT, link, at, picture, summary, r["byline"].str.orEmpty().removePrefix("By ").trim())
+    }
+
+    /** What opens on the TV for such a story: the summary, and where the rest is. Never a page Marquee fetched. */
+    fun preview(h: Headline) = Article(
+        h.title, h.source, h.byline, h.published?.toString().orEmpty(), h.image,
+        listOf(Article.Block.para(h.summary), Article.Block.para("This is the summary ${h.source} publishes with the headline. The full story is at nytimes.com, for subscribers.")),
+        h.link,
+    )
+
+    private fun outlets(region: String): Map<NewsCategory, List<Pair<String, String>>> = mapOf(
         NewsCategory.NATIONAL to listOf(
             "NPR" to "https://feeds.npr.org/1003/rss.xml",
             "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/nation",
@@ -144,7 +185,7 @@ object NewsFeeds {
             "State news" to search("\"$state\" governor", s.region),
             "State news" to search("\"$state\" legislature", s.region),
         )
-        else -> national(s.region)[cat].orEmpty()
+        else -> national(s.region, s.nytKey)[cat].orEmpty()
     }
 
     /** Stories from the last [RECENT_HOURS] fill the rows; older ones (never past [OLDEST_HOURS]) only top up a row with fewer than [MIN_ROW]. */
@@ -318,7 +359,11 @@ object NewsBuilder {
                 val lists = NewsFeeds.feedsFor(cat, s, state).map { (label, url) ->
                     async {
                         val only = url.substringAfter("#only=", "")
-                        runCatching { NewsFeeds.parse(Http.getText(url.substringBefore("#only="), mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20), label) }
+                        val address = url.substringBefore("#only=")
+                        runCatching {
+                            if (NewsFeeds.isNyt(address)) NewsFeeds.parseNyt(Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 30))
+                            else NewsFeeds.parse(Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20), label)
+                        }
                             .getOrDefault(emptyList()).filter { only.isEmpty() || it.link.contains(only) }
                     }
                 }.awaitAll()
@@ -373,7 +418,13 @@ object NewsBuilder {
             }
             if (batch.isEmpty()) break
             tried += batch.size
-            batch.map { (h, t) -> async { gate.withPermit { Triple(h, t, ArticleReader.read(h.link)) } } }.awaitAll().forEach { (h, t, a) ->
+            batch.map { (h, t) ->
+                async {
+                    // A headline that came with its summary is shown as that; its page is never fetched.
+                    if (h.summary.isNotBlank()) Triple(h, t, NewsFeeds.preview(h).also { ArticleStore.put(h.link, it) })
+                    else gate.withPermit { Triple(h, t, ArticleReader.read(h.link)) }
+                }
+            }.awaitAll().forEach { (h, t, a) ->
                 if (a != null && !NewsFeeds.isUnwanted(a.site, h.link)) {
                     have += t
                     out += Story(

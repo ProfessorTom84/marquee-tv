@@ -88,6 +88,8 @@ object ArticleReader {
     suspend fun read(link: String): Article? = withContext(Dispatchers.IO) {
         if (!link.startsWith("http")) return@withContext null
         if (ArticleStore.known(link)) return@withContext ArticleStore.article(link)
+        // The Times' stories are shown from the summaries it publishes (see NewsFeeds.preview); its pages are never fetched.
+        if (link.startsWith("https://www.nytimes.com/")) return@withContext null
         val html = try {
             Http.getText(link, mapOf("User-Agent" to NewsFeeds.USER_AGENT, "Accept" to "text/html"), cacheMinutes = 0)
         } catch (e: app.marquee.tv.net.HttpException) {

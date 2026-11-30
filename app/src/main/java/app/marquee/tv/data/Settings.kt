@@ -73,6 +73,7 @@ data class Settings(
     val tmdbKey: String = "",
     val omdbKey: String = "",
     val watchmodeKey: String = "", // optional: open titles directly inside streaming apps
+    val nytKey: String = "", // optional: New York Times headlines and summaries, from its Top Stories service
     val youtubeClientId: String = "",
     val youtubeClientSecret: String = "",
     // Accounts
@@ -209,6 +210,7 @@ class SettingsStore(context: Context) {
             tmdbKey = s("tmdbKey"),
             omdbKey = s("omdbKey"),
             watchmodeKey = s("watchmodeKey"),
+            nytKey = s("nytKey"),
             youtubeClientId = s("youtubeClientId"),
             youtubeClientSecret = s("youtubeClientSecret"),
             plexClientId = s("plexClientId"),
@@ -268,6 +270,7 @@ class SettingsStore(context: Context) {
             putString("tmdbKey", v.tmdbKey)
             putString("omdbKey", v.omdbKey)
             putString("watchmodeKey", v.watchmodeKey)
+            putString("nytKey", v.nytKey)
             putString("youtubeClientId", v.youtubeClientId)
             putString("youtubeClientSecret", v.youtubeClientSecret)
             putString("plexClientId", v.plexClientId)

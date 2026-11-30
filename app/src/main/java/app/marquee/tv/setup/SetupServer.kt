@@ -120,6 +120,7 @@ class SetupServer(
                 tmdbKey = p["tmdbKey"]?.trim() ?: s.tmdbKey,
                 omdbKey = p["omdbKey"]?.trim() ?: s.omdbKey,
                 watchmodeKey = p["watchmodeKey"]?.trim() ?: s.watchmodeKey,
+                nytKey = p["nytKey"]?.trim() ?: s.nytKey,
                 youtubeClientId = p["ytId"]?.trim() ?: s.youtubeClientId,
                 youtubeClientSecret = p["ytSecret"]?.trim() ?: s.youtubeClientSecret,
                 services = services,
@@ -199,6 +200,8 @@ ${s.profiles.mapIndexed { i, pr -> "<label for=\"profile_$i\">Profile ${i + 1} n
 <h2>Movie and TV data</h2>
 <label for="tmdbKey">TMDB API key or read access token</label><input type="password" id="tmdbKey" name="tmdbKey" value="${esc(s.tmdbKey)}">
 <p class="hint">Free at <a href="https://www.themoviedb.org/settings/api">themoviedb.org/settings/api</a>. Powers trending, where-to-watch and artwork.</p>
+<label for="nytKey">New York Times API key (optional: adds Times headlines, each with its picture and summary, to the news)</label><input type="password" id="nytKey" name="nytKey" value="${esc(s.nytKey)}">
+<p class="hint">Free at <a href="https://developer.nytimes.com/">developer.nytimes.com</a>: create an app and switch on "Top Stories API". The Times publishes headlines and summaries this way; the full stories stay on nytimes.com for subscribers.</p>
 <label for="omdbKey">OMDb API key (optional, for IMDb and Rotten Tomatoes scores)</label><input type="password" id="omdbKey" name="omdbKey" value="${esc(s.omdbKey)}">
 <label for="watchmodeKey">Watchmode API key (optional: "Play on Netflix" opens the title itself for more titles and services)</label><input type="password" id="watchmodeKey" name="watchmodeKey" value="${esc(s.watchmodeKey)}">
 <p class="hint">Free at <a href="https://api.watchmode.com/">api.watchmode.com</a>. Without a key, Marquee uses the title numbers listed on Wikidata, which cover many titles but not all. With one, it only looks a title up when you press Play, and remembers it for a week.</p>
