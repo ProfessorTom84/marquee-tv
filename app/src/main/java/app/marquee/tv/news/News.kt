@@ -179,6 +179,8 @@ object NewsFeeds {
     /** The feeds for a category, for this home. Local and State need your city (Settings → Weather). */
     fun feedsFor(cat: NewsCategory, s: Settings, state: String): List<Pair<String, String>> = when (cat) {
         NewsCategory.LOCAL -> if (s.cityName.isBlank()) emptyList() else listOfNotNull(
+            // Public radio's local newsroom first, where there is one: WNYC's written news is published as Gothamist.
+            nearestStation(s.latitude, s.longitude)?.takeIf { it.slug == "newyork" }?.let { "WNYC / Gothamist" to "https://gothamist.com/feed" },
             nearestStation(s.latitude, s.longitude)?.let { it.name to "https://www.cbsnews.com/${it.slug}/latest/rss/local-news" },
             "Local news" to search(listOf(s.cityName, state).filter { it.isNotBlank() }.distinct().joinToString(" "), s.region),
         )

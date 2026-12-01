@@ -58,9 +58,12 @@ class NewsTest {
     @Test fun feedsForWhereYouLive() {
         val brooklyn = Settings(cityName = "Brooklyn", latitude = 40.65, longitude = -73.95)
         val local = NewsFeeds.feedsFor(NewsCategory.LOCAL, brooklyn, "New York")
-        assertEquals("CBS New York", local[0].first)
-        assertTrue(local[0].second.contains("/newyork/latest/rss/local-news"))
-        assertTrue(local[1].second.contains("q=Brooklyn+New+York"))
+        // Around New York, WNYC's newsroom (Gothamist) leads the local row.
+        assertEquals("WNYC / Gothamist" to "https://gothamist.com/feed", local[0])
+        assertEquals("CBS New York", local[1].first)
+        assertTrue(local[1].second.contains("/newyork/latest/rss/local-news"))
+        assertTrue(local[2].second.contains("q=Brooklyn+New+York"))
+        assertTrue(NewsFeeds.feedsFor(NewsCategory.LOCAL, Settings(cityName = "Chicago", latitude = 41.88, longitude = -87.63), "Illinois").none { it.first.startsWith("WNYC") })
         assertTrue(NewsFeeds.feedsFor(NewsCategory.STATE, brooklyn, "New York").all { it.second.contains("%22New+York%22") })
         // No newsroom nearby: just the search. No city: no local or state news at all.
         val boise = Settings(cityName = "Boise", latitude = 43.62, longitude = -116.2)
