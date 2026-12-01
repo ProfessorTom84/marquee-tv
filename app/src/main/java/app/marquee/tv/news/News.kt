@@ -123,6 +123,7 @@ object NewsFeeds {
             // Marketplace has no feed of its written stories: they are the pages its programmes' own feeds link to,
             // and what a search of marketplace.org finds. Its episodes (audio) are left out.
             // The search comes first: it gives each story's picture and opening lines, which the programmes' notes don't.
+            "Marketplace" to search("site:marketplace.org/story", region) + "#only=/story/",
             "Marketplace" to search("site:marketplace.org", region) + "#only=/story/",
             "Marketplace" to "https://feeds.publicradio.org/public_feeds/marketplace#stories=https://www.marketplace.org/story/",
             "Marketplace" to "https://feeds.publicradio.org/public_feeds/marketplace-morning-report#stories=https://www.marketplace.org/story/",
@@ -217,11 +218,23 @@ object NewsFeeds {
     const val OLDEST_HOURS = 72L
     const val MIN_ROW = 4
 
-    /** Splits headlines (already newest first) into the last 24 hours and older. Undated ones count as older. */
+    /**
+     * Outlets that publish a few considered pieces a day rather than a stream: their stories count as current for
+     * three days, not one, and in a row they take two turns to everyone else's one. Otherwise a day's news from the
+     * busy outlets leaves room for one of theirs at most.
+     */
+    val unhurried = setOf("Marketplace")
+    fun turns(outlet: String) = if (outlet in unhurried) 2 else 1
+
+    /** Splits headlines into current (the last 24 hours; three days for [unhurried] outlets) and older. Undated ones count as older. */
     fun byAge(list: List<Headline>, now: Instant = Instant.now()): Pair<List<Headline>, List<Headline>> {
-        val cut = now.minusSeconds(RECENT_HOURS * 3600)
-        return list.partition { it.published != null && it.published.isAfter(cut) }
+        val day = now.minusSeconds(RECENT_HOURS * 3600); val threeDays = now.minusSeconds(OLDEST_HOURS * 3600)
+        return list.partition { it.published != null && it.published.isAfter(if (it.source in unhurried) threeDays else day) }
     }
+
+    /** One outlet's headlines from all the feeds and searches it was gathered by: each story once, in the copy that has its picture. */
+    fun oneOutlet(lists: List<List<Headline>>): List<Headline> =
+        lists.flatten().groupBy { it.link }.values.map { same -> same.maxWith(compareBy({ it.image != null }, { it.blurb.length })) }
 
     /** Pages that aren't a story to read: videos, rolling live updates, shopping guides. */
     private val notAStory = Regex("/(video|videos|watch|live|live-updates|live-news|live-blog|liveblog|transcript|transcripts|episode|episodes|newshour/show|select|shopping|gallery|photos|podcast|podcasts)/", RegexOption.IGNORE_CASE)
@@ -279,10 +292,13 @@ object NewsFeeds {
      * one's second newest, and so on. So a row draws on every outlet rather than on whichever publishes most often.
      * (Repeats of a topic are dropped later, once a story has read.)
      */
-    fun blend(lists: List<List<Headline>>, max: Int): List<Headline> {
+    fun blend(lists: List<List<Headline>>, max: Int, turns: List<Int> = emptyList()): List<Headline> {
         val sorted = lists.map { l -> l.sortedByDescending { it.published ?: Instant.EPOCH } }
+        val at = IntArray(sorted.size)
         val out = LinkedHashMap<String, Headline>()
-        for (i in 0 until (sorted.maxOfOrNull { it.size } ?: 0)) sorted.forEach { l -> l.getOrNull(i)?.let { out.putIfAbsent(it.link, it) } }
+        while (out.size < max && sorted.indices.any { at[it] < sorted[it].size }) {
+            sorted.forEachIndexed { i, l -> repeat(turns.getOrElse(i) { 1 }) { l.getOrNull(at[i]++)?.let { out.putIfAbsent(it.link, it) } } }
+        }
         return out.values.take(max)
     }
 
@@ -396,7 +412,7 @@ object NewsBuilder {
         val candidates = NewsCategory.entries.map { cat ->
             async {
                 val lists = NewsFeeds.feedsFor(cat, s, state).map { (label, url) ->
-                    async {
+                    async { label to run {
                         val only = url.substringAfter("#only=", "")
                         val stories = url.substringAfter("#stories=", "")
                         val address = url.substringBefore('#')
@@ -410,9 +426,12 @@ object NewsBuilder {
                             .getOrElse { e -> problem = (e as? app.marquee.tv.net.HttpException)?.let { "turned Marquee away (HTTP ${it.code})" } ?: "no answer (${e.javaClass.simpleName})"; emptyList() }
                             .filter { only.isEmpty() || it.link.contains(only) }
                             .also { report += FeedReport(cat, label, it.size, problem) }
-                    }
+                            .filter { NewsFeeds.isStoryLink(it.link) && !NewsFeeds.isUnwanted(it.source, it.link) && (it.published == null || it.published.isAfter(fresh)) }
+                    } }
                 }.awaitAll()
-                cat to NewsFeeds.blend(lists.map { l -> l.filter { NewsFeeds.isStoryLink(it.link) && !NewsFeeds.isUnwanted(it.source, it.link) && (it.published == null || it.published.isAfter(fresh)) } }, 80)
+                // An outlet gathered by several feeds or searches takes its turns as one outlet.
+                val outlets = lists.groupBy({ it.first }, { it.second }).mapValues { NewsFeeds.oneOutlet(it.value) }
+                cat to NewsFeeds.blend(outlets.values.toList(), 80, outlets.keys.map { NewsFeeds.turns(it) })
             }
         }.awaitAll().toMap()
 

@@ -162,6 +162,22 @@ class NewsTest {
         val out = NewsFeeds.blend(listOf(publicRadio, busy, listOf(h("same link", 5, "https://a/3"))), 10)
         assertEquals(listOf("radio new", "wire 3", "radio old", "wire 2", "wire 1"), out.map { it.title })
         assertEquals(2, NewsFeeds.blend(listOf(publicRadio, busy), 2).size)
+        // An outlet given two turns takes two to the others' one.
+        assertEquals(listOf("wire 3", "wire 2", "radio new", "wire 1", "radio old"), NewsFeeds.blend(listOf(busy, publicRadio), 10, listOf(2, 1)).map { it.title })
+    }
+
+    @Test fun outletsThatPublishLittleStayCurrentLongerAndGetMoreRoom() {
+        val now = Instant.parse("2026-12-01T15:00:00Z")
+        fun h(source: String, t: String, hoursAgo: Long, image: String? = null, blurb: String = "") =
+            Headline(t, source, "https://example.com/$t", now.minusSeconds(hoursAgo * 3600), image, blurb = blurb)
+        // Two days old: still current from Marketplace, old news from a wire service; nothing is current after three days.
+        val (current, older) = NewsFeeds.byAge(listOf(h("Marketplace", "a", 50), h("NBC News", "b", 50), h("Marketplace", "c", 80), h("NBC News", "d", 3)), now)
+        assertEquals(listOf("a", "d"), current.map { it.title })
+        assertEquals(listOf("b", "c"), older.map { it.title })
+        assertEquals(listOf(2, 1), listOf(NewsFeeds.turns("Marketplace"), NewsFeeds.turns("NPR")))
+        // The same story found by a programme's notes (headline only) and by a search (picture and opening lines): once, with its picture.
+        val one = NewsFeeds.oneOutlet(listOf(listOf(h("Marketplace", "x", 5)), listOf(h("Marketplace", "x", 6, "https://img/x.jpg", "Opening lines"), h("Marketplace", "y", 7))))
+        assertEquals(listOf("x" to "https://img/x.jpg", "y" to null), one.map { it.title to it.image })
     }
 
     @Test fun oneStoryPerTopic() {
