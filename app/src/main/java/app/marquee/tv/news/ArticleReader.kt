@@ -119,7 +119,7 @@ object ArticleReader {
         }
         val title = meta("og:title", "twitter:title") ?: doc.selectFirst("h1")?.text() ?: doc.title()
         val site = meta("og:site_name") ?: runCatching { java.net.URI(url).host.removePrefix("www.") }.getOrDefault("")
-        val hero = meta("og:image", "twitter:image")?.let { abs(doc, it) }
+        val hero = meta("og:image", "twitter:image")?.let { abs(doc, it) }?.takeIf { !isStandInImage(it) }
         val published = meta("article:published_time", "datePublished") ?: doc.selectFirst("time[datetime]")?.attr("datetime").orEmpty()
         val byline = (meta("author", "article:author") ?: doc.selectFirst("[rel=author], [class*=byline], [data-testid*=byline]")?.text())
             ?.let(::cleanByline)?.takeIf { it.length in 3..80 && !it.startsWith("http") }.orEmpty()
@@ -166,8 +166,24 @@ object ArticleReader {
         }
         // A real story, not a teaser above a paywall or a caption under a video.
         if (paras().size < 4 || paras().sumOf { it.text.length } < 600) return null
+        // A radio or podcast segment written out as who said what isn't an article.
+        if (isTranscript(blocks)) return null
         return Article(title.trim(), site, byline, published, hero, blocks.take(120), url)
     }
+
+    // "STEVE INSKEEP, HOST:", "INSKEEP:", "MARY LOUISE KELLY, BYLINE:" at the start of a paragraph.
+    private val speaker = Regex("^[A-Z][A-Z.'’\\- ]{1,40}(, [A-Z][A-Za-z ]{1,30})?: ")
+    private val transcriptMark = Regex("\\((SOUNDBITE|LAUGHTER|CROSSTALK|APPLAUSE)\\b|transcripts are created on a rush deadline|^this (is a|transcript)\\b.{0,60}\\btranscript", RegexOption.IGNORE_CASE)
+
+    /** A broadcast written out line by line (speaker names in capitals, "(SOUNDBITE OF…)"), not a written article. */
+    fun isTranscript(blocks: List<Article.Block>): Boolean {
+        val paras = blocks.filter { it.kind == Article.Kind.PARA }
+        return paras.count { speaker.containsMatchIn(it.text) } >= 3 || paras.any { transcriptMark.containsMatchIn(it.text) }
+    }
+
+    /** The outlet's logo or default sharing picture, which a page gives when the story has no picture of its own. */
+    private val standIn = Regex("facebook-default|default[-_](share|social|og|image|thumb)|[-_/](logo|placeholder|fallback)[-_./]|site-icon|touch-icon|/include/images/", RegexOption.IGNORE_CASE)
+    fun isStandInImage(url: String?) = url != null && standIn.containsMatchIn(url)
 
     /** "By — Associated Press Associated Press" → "Associated Press". */
     fun cleanByline(raw: String): String {

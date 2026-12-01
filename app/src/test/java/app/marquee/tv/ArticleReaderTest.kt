@@ -10,6 +10,23 @@ import org.junit.Test
 
 /** Made-up pages shaped like real news sites. */
 class ArticleReaderTest {
+    @Test fun broadcastTranscriptsAreNotArticles() {
+        val said = "the economy added jobs last month and the unemployment rate held steady, which surprised most forecasters who follow it closely and had expected hiring to slow down after a weak autumn."
+        fun page(body: String, image: String = "/img/hero.jpg") = """<html><head><meta property="og:image" content="$image"></head><body><div class="storytext">$body</div></body></html>"""
+        val interview = page("<p>STEVE INSKEEP, HOST: So $said</p><p>SCOTT HORSLEY, BYLINE: Well, $said</p><p>INSKEEP: And $said</p><p>HORSLEY: Right, $said</p>")
+        assertNull(ArticleReader.extract(interview, "https://www.npr.org/2026/12/01/nx-s1-1/jobs"))
+        val withClip = page("<p>First, $said</p><p>(SOUNDBITE OF ARCHIVED RECORDING)</p><p>Second, $said</p><p>Third, $said</p><p>Fourth, $said</p><p>Fifth, $said</p>")
+        assertNull(ArticleReader.extract(withClip, "https://www.npr.org/2026/12/01/nx-s1-2/jobs"))
+        // A written article that quotes people, or names an agency in capitals, is still an article.
+        val written = page("<p>NASA: the agency said $said</p><p>“We expected less,” one economist said, and $said</p><p>Third, $said</p><p>Fourth, $said</p>",
+            image = "https://media.npr.org/include/images/facebook-default-wide-s1400-c100.jpg")
+        val a = ArticleReader.extract(written, "https://www.npr.org/2026/12/01/nx-s1-3/jobs")!!
+        assertEquals(4, a.blocks.size)
+        // The outlet's own logo is not the story's picture.
+        assertNull(a.heroImage)
+        assertTrue(ArticleReader.isStandInImage("https://example.org/assets/logo-share.png") && !ArticleReader.isStandInImage("https://npr.brightspotcdn.com/ab/cd/photo.jpg"))
+    }
+
     private val long = "This is a sentence long enough to count as part of the story itself, not a caption. " +
         "It carries on for a while so that four of them add up to a proper article rather than a teaser."
 

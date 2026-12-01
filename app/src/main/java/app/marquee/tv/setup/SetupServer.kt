@@ -177,6 +177,7 @@ ${runCatching { health() }.getOrDefault(emptyList()).joinToString("") { c ->
     "<div style=\"display:flex;gap:10px;align-items:center;margin:6px 0\"><span style=\"display:inline-flex;width:22px;height:22px;border-radius:11px;background:$color;color:#fff;align-items:center;justify-content:center;font-weight:700\">$mark</span><b style=\"min-width:96px\">${esc(c.label)}</b><span style=\"color:#B7BDCF\">${esc(c.detail)}</span></div>"
 }}
 ${app.marquee.tv.system.PerfCheck.lastText(app.marquee.tv.MarqueeApp.instance)?.let { "<h2>Last performance check</h2><p class=\"hint\">Run it on the TV: Settings → Performance check.</p><pre style=\"white-space:pre-wrap;background:#141A38;border:1px solid #39406A;border-radius:10px;padding:12px;font-size:13px\">${esc(it)}</pre>" } ?: ""}
+${app.marquee.tv.news.NewsBuilder.lastReport.takeIf { it.isNotEmpty() }?.let { r -> "<h2>News sources</h2><p class=\"hint\">How each outlet did the last time the TV built the news.</p><pre style=\"white-space:pre-wrap;background:#141A38;border:1px solid #39406A;border-radius:10px;padding:12px;font-size:13px\">${esc(r.joinToString("\n") { it.line })}</pre>" } ?: ""}
 <form method="post">
 <h2>Your services</h2><p class="hint">Recommendations only include what these plans already cover. Rentals and purchases are never shown.</p>
 $svc

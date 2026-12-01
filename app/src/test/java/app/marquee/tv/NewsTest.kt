@@ -155,7 +155,8 @@ class NewsTest {
         assertTrue(NewsFeeds.isStoryLink("https://www.cbsnews.com/newyork/news/building-collapse-nyc/"))
         listOf(
             "https://www.cbsnews.com/video/bolton-reacts/", "https://www.cbsnews.com/newyork/live-updates/collapse/",
-            "https://www.nbcnews.com/select/shopping/brands-rcna1", "https://www.cnn.com/2026/11/11/us/live-news/collapse", "ftp://x",
+            "https://www.nbcnews.com/select/shopping/brands-rcna1", "https://www.npr.org/transcripts/nx-s1-5555", "https://www.pbs.org/newshour/show/the-week-in-politics",
+            "https://www.marketplace.org/episode/2026/12/01/jobs-day", "https://www.cnn.com/2026/11/11/us/live-news/collapse", "ftp://x",
         ).forEach { assertTrue(it, !NewsFeeds.isStoryLink(it)) }
     }
 

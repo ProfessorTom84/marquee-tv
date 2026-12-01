@@ -101,7 +101,7 @@ fun ArticleContent(headline: Story, article: Article?, failed: Boolean, onOpenPa
                     if (!a?.byline.isNullOrBlank()) Text("By ${a!!.byline}", style = T.sans(12.sp, FontWeight.SemiBold, C.TextDim))
                 }
             }
-            (a?.heroImage ?: headline.image)?.let { hero -> item("hero") { Picture(hero, "", text) } }
+            (a?.heroImage?.takeIf { !app.marquee.tv.news.ArticleReader.isStandInImage(it) } ?: headline.image)?.let { hero -> item("hero") { Picture(hero, "", text) } }
             when {
                 failed -> item("gone") { Text("This story isn't available right now. Press Back for the other headlines.", style = T.body, modifier = text) }
                 a == null -> item("loading") { Text("Loading the story…", style = T.body, modifier = text) }

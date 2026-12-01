@@ -202,7 +202,7 @@ object NewsFeeds {
     }
 
     /** Pages that aren't a story to read: videos, rolling live updates, shopping guides. */
-    private val notAStory = Regex("/(video|videos|watch|live|live-updates|live-news|live-blog|liveblog|select|shopping|gallery|photos|podcast|podcasts)/", RegexOption.IGNORE_CASE)
+    private val notAStory = Regex("/(video|videos|watch|live|live-updates|live-news|live-blog|liveblog|transcript|transcripts|episode|episodes|newshour/show|select|shopping|gallery|photos|podcast|podcasts)/", RegexOption.IGNORE_CASE)
     fun isStoryLink(link: String) = link.startsWith("http") && !notAStory.containsMatchIn(link)
 
     /** Search-feed links wrap the story's address in a "url" parameter; everything else is returned as is. */
@@ -356,17 +356,21 @@ object NewsBuilder {
         val now = Instant.now()
         val places = NewsFeeds.placeWords(s.cityName, state)
         val fresh = now.minusSeconds(NewsFeeds.OLDEST_HOURS * 3600)
+        val report = java.util.concurrent.CopyOnWriteArrayList<FeedReport>()
         val candidates = NewsCategory.entries.map { cat ->
             async {
                 val lists = NewsFeeds.feedsFor(cat, s, state).map { (label, url) ->
                     async {
                         val only = url.substringAfter("#only=", "")
                         val address = url.substringBefore("#only=")
+                        var problem = ""
                         runCatching {
                             if (NewsFeeds.isNyt(address)) NewsFeeds.parseNyt(Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 30))
                             else NewsFeeds.parse(Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20), label)
                         }
-                            .getOrDefault(emptyList()).filter { only.isEmpty() || it.link.contains(only) }
+                            .getOrElse { e -> problem = (e as? app.marquee.tv.net.HttpException)?.let { "turned Marquee away (HTTP ${it.code})" } ?: "no answer (${e.javaClass.simpleName})"; emptyList() }
+                            .filter { only.isEmpty() || it.link.contains(only) }
+                            .also { report += FeedReport(cat, label, it.size, problem) }
                     }
                 }.awaitAll()
                 cat to NewsFeeds.blend(lists.map { l -> l.filter { NewsFeeds.isStoryLink(it.link) && !NewsFeeds.isUnwanted(it.source, it.link) && (it.published == null || it.published.isAfter(fresh)) } }, 80)
@@ -395,8 +399,23 @@ object NewsBuilder {
                 if (stories.size < NewsFeeds.MIN_ROW) readable(cat, older, NewsFeeds.MIN_ROW, stories, places)
                 NewsSection(cat, label, stories)
             }
-        }.awaitAll().filter { it.stories.isNotEmpty() }
+        }.awaitAll().filter { it.stories.isNotEmpty() }.also { sections ->
+            val shown = sections.flatMap { sec -> sec.stories.map { sec.category to it.source } }.groupingBy { it }.eachCount()
+            lastReport = report.sortedBy { it.category.ordinal }.map { it.copy(shown = shown[it.category to it.outlet] ?: 0) }
+        }
     }
+
+    /** How one outlet did the last time the news was built: for the phone setup page, to see why an outlet is missing. */
+    data class FeedReport(val category: NewsCategory, val outlet: String, val headlines: Int, val problem: String, val shown: Int = 0) {
+        val line get() = "${category.label.padEnd(9)} ${outlet.padEnd(16)} " + when {
+            problem.isNotBlank() -> problem
+            headlines == 0 -> "answered, but with no stories"
+            outlet == "Local news" || outlet == "State news" -> "$headlines headlines from the search"
+            shown == 0 -> "$headlines headlines, none shown (not readable as articles, older than three days, or the row was already full)"
+            else -> "$headlines headlines, $shown shown"
+        }
+    }
+    @Volatile var lastReport: List<FeedReport> = emptyList()
 
     /**
      * Fills [out] up to [want] stories from [cands] (newest first), opening each to make sure it reads properly.
@@ -427,11 +446,12 @@ object NewsBuilder {
                     else gate.withPermit { Triple(h, t, ArticleReader.read(h.link)) }
                 }
             }.awaitAll().forEach { (h, t, a) ->
-                if (a != null && !NewsFeeds.isUnwanted(a.site, h.link)) {
+                // Stories kept from before are checked again: a transcript read last week is still a transcript.
+                if (a != null && !NewsFeeds.isUnwanted(a.site, h.link) && !ArticleReader.isTranscript(a.blocks)) {
                     have += t
                     out += Story(
                         cat, h.title, h.source.takeIf { it != "Local news" && it != "State news" } ?: a.site, h.link, h.published?.toEpochMilli(),
-                        a.heroImage ?: a.blocks.firstOrNull { it.kind == Article.Kind.IMAGE }?.url ?: h.image,
+                        listOf(a.heroImage, a.blocks.firstOrNull { it.kind == Article.Kind.IMAGE }?.url, h.image).firstOrNull { it != null && !ArticleReader.isStandInImage(it) },
                         a.blocks.firstOrNull { it.kind == Article.Kind.PARA }?.text.orEmpty().take(260),
                     )
                 }
