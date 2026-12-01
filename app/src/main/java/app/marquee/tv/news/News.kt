@@ -72,6 +72,7 @@ object NewsFeeds {
     private fun nyt(section: String, key: String) =
         "https://api.nytimes.com/svc/topstories/v2/${section.substringBefore('#')}.json?api-key=${key.urlEncode()}" + section.substringAfter('#', "").let { if (it.isEmpty()) "" else "#$it" }
     fun isNyt(url: String) = url.startsWith("https://api.nytimes.com/")
+    fun isSearch(url: String) = url.startsWith("https://www.bing.com/news/search")
     /** A story Marquee shows only as its summary: OK opens the story's own page in a browser. */
     fun isSummaryOnly(link: String) = link.startsWith("https://www.nytimes.com/")
     fun isSummaryOnly(link: String, article: Article?) = isSummaryOnly(link) || article?.preview == true
@@ -231,6 +232,10 @@ object NewsFeeds {
         val day = now.minusSeconds(RECENT_HOURS * 3600); val threeDays = now.minusSeconds(OLDEST_HOURS * 3600)
         return list.partition { it.published != null && it.published.isAfter(if (it.source in unhurried) threeDays else day) }
     }
+
+    /** A story's picture: the article's main one, else the first inside it, else the feed's. Never the outlet's logo; null if there is none. */
+    fun picture(a: Article, h: Headline): String? =
+        listOf(a.heroImage, a.blocks.firstOrNull { it.kind == Article.Kind.IMAGE }?.url, h.image).firstOrNull { !it.isNullOrBlank() && !ArticleReader.isStandInImage(it) }
 
     /** One outlet's headlines from all the feeds and searches it was gathered by: each story once, in the copy that has its picture. */
     fun oneOutlet(lists: List<List<Headline>>): List<Headline> =
@@ -419,7 +424,7 @@ object NewsBuilder {
                         var problem = ""
                         runCatching {
                             if (NewsFeeds.isNyt(address)) NewsFeeds.parseNyt(Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 30))
-                            else Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20).let { xml ->
+                            else (if (NewsFeeds.isSearch(address)) searchFeed(address) else Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20)).let { xml ->
                                 if (stories.isNotEmpty()) NewsFeeds.parseLinkedStories(xml, label, stories) else NewsFeeds.parse(xml, label)
                             }
                         }
@@ -479,6 +484,21 @@ object NewsBuilder {
             else -> "$headlines headlines, $shown shown"
         }
     }
+    /**
+     * A news search now and then answers with nothing in it. It is asked up to three times, and if it still gives
+     * nothing, its last good answer is used, so the outlets found by search (CNN, Marketplace, Local, State) don't
+     * drop out of the news for one bad answer.
+     */
+    private val lastSearch = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private suspend fun searchFeed(address: String): String {
+        repeat(3) { n ->
+            val xml = runCatching { Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT)) }.getOrDefault("")
+            if (xml.contains("<item")) { lastSearch[address] = xml; return xml }
+            if (n < 2) kotlinx.coroutines.delay(1500)
+        }
+        return lastSearch[address].orEmpty()
+    }
+
     @Volatile var lastReport: List<FeedReport> = emptyList()
     private val refusals = java.util.concurrent.ConcurrentHashMap<String, Int>() // outlet → the code its story pages refused with
 
@@ -526,11 +546,13 @@ object NewsBuilder {
                 // Stories kept from before are checked again: a transcript read last week is still a transcript.
                 val ok = a != null && !NewsFeeds.isUnwanted(a.site, h.link) && !ArticleReader.isTranscript(a.blocks)
                 (if (ok) read else unread).merge(h.source, 1, Int::plus)
-                if (a != null && ok) {
+                // Every story shown has a picture: its own, one from the article, or the one its feed gave.
+                val picture = if (a != null) NewsFeeds.picture(a, h) else null
+                if (a != null && ok && picture != null) {
                     have += t
                     out += Story(
                         cat, h.title, h.source.takeIf { it != "Local news" && it != "State news" } ?: a.site, h.link, h.published?.toEpochMilli(),
-                        listOf(a.heroImage, a.blocks.firstOrNull { it.kind == Article.Kind.IMAGE }?.url, h.image).firstOrNull { it != null && !ArticleReader.isStandInImage(it) },
+                        picture,
                         a.blocks.firstOrNull { it.kind == Article.Kind.PARA }?.text.orEmpty().take(260).takeIf { !a.preview || h.summary.isNotBlank() || h.blurb.length >= 40 }.orEmpty(),
                     )
                 }

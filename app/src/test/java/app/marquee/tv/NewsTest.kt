@@ -178,6 +178,12 @@ class NewsTest {
         // The same story found by a programme's notes (headline only) and by a search (picture and opening lines): once, with its picture.
         val one = NewsFeeds.oneOutlet(listOf(listOf(h("Marketplace", "x", 5)), listOf(h("Marketplace", "x", 6, "https://img/x.jpg", "Opening lines"), h("Marketplace", "y", 7))))
         assertEquals(listOf("x" to "https://img/x.jpg", "y" to null), one.map { it.title to it.image })
+        // A story is only shown with a picture: the article's, else the feed's, never the outlet's logo; "y" has none, so it isn't shown.
+        fun art(hero: String?, vararg blocks: app.marquee.tv.news.Article.Block) = app.marquee.tv.news.Article("t", "s", "", "", hero, blocks.toList(), "u")
+        assertNull(NewsFeeds.picture(NewsFeeds.linkOut(one[1]), one[1]))
+        assertEquals("https://img/x.jpg", NewsFeeds.picture(NewsFeeds.linkOut(one[0]), one[0]))
+        assertEquals("https://img/in.jpg", NewsFeeds.picture(art("https://media.npr.org/include/images/facebook-default-wide.jpg", app.marquee.tv.news.Article.Block.image("https://img/in.jpg")), one[1]))
+        assertNull(NewsFeeds.picture(art("https://example.org/assets/logo-share.png"), one[1]))
     }
 
     @Test fun oneStoryPerTopic() {
