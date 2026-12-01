@@ -110,7 +110,8 @@ class MarqueeVm : ViewModel() {
             while (true) {
                 delay(60_000)
                 n++
-                if (n % 15 == 0) refreshWeather()
+                // Every 15 minutes; every minute while there is no forecast yet (the weather service was down or unreachable).
+                if (n % 15 == 0 || weather.value == null) refreshWeather()
                 if (n % 20 == 0) refreshNews()
                 if (n % 180 == 0) refreshPhoto()
                 if (n % 20 == 0) refreshHome()

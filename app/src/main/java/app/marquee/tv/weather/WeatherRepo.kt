@@ -30,14 +30,80 @@ data class Weather(
 
 data class Place(val name: String, val region: String, val lat: Double, val lon: Double, val state: String = "")
 
-/** Open-Meteo: free, no key, no tracking. */
+/**
+ * Open-Meteo: free, no key, no tracking. When it is down or overloaded (it answers "The service is overloaded" at
+ * times), the forecast comes from MET Norway instead (api.met.no: also free and keyless, worldwide), and failing
+ * that from Open-Meteo's last answer if it is under three hours old. So the weather card is only ever empty when
+ * the TV has had no connection for hours.
+ */
 object WeatherRepo {
-    suspend fun forecast(lat: Double, lon: Double, fahrenheit: Boolean): Weather {
+    suspend fun forecast(lat: Double, lon: Double, fahrenheit: Boolean): Weather =
+        runCatching { openMeteo(lat, lon, fahrenheit, staleMinutes = 0) }
+            .recoverCatching { metNorway(lat, lon, fahrenheit) }
+            .recoverCatching { openMeteo(lat, lon, fahrenheit, staleMinutes = 180) }
+            .getOrThrow()
+
+    private suspend fun metNorway(lat: Double, lon: Double, fahrenheit: Boolean): Weather {
+        // MET Norway asks for an honest client name and positions to at most four decimals.
+        val url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${"%.4f".format(java.util.Locale.US, lat)}&lon=${"%.4f".format(java.util.Locale.US, lon)}"
+        return fromMetNorway(Http.get(url, mapOf("User-Agent" to "Marquee TV launcher (weather)"), cacheMinutes = 30), fahrenheit)
+            ?: error("No forecast in MET Norway's answer")
+    }
+
+    /** MET Norway's forecast as Marquee's: pure, so it's tested. Times are shown in [zone], the TV's own. */
+    fun fromMetNorway(j: kotlinx.serialization.json.JsonElement, fahrenheit: Boolean, now: java.time.Instant = java.time.Instant.now(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): Weather? {
+        class Hour(val at: java.time.Instant, val temp: Double, val symbol: String, val rain: Double, val wind: Double)
+        val hours = j["properties"]["timeseries"].arr.mapNotNull { e ->
+            val at = e["time"].str?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() } ?: return@mapNotNull null
+            val d = e["data"]
+            val next = d["next_1_hours"] ?: d["next_6_hours"] ?: return@mapNotNull null
+            Hour(at, d["instant"]["details"]["air_temperature"].dbl ?: return@mapNotNull null, next["summary"]["symbol_code"].str ?: "cloudy",
+                next["details"]["precipitation_amount"].dbl ?: 0.0, d["instant"]["details"]["wind_speed"].dbl ?: 0.0)
+        }
+        if (hours.isEmpty()) return null
+        fun deg(c: Double) = Math.round(if (fahrenheit) c * 9 / 5 + 32 else c).toInt()
+        fun sky(symbol: String): Sky = symbol.substringBefore('_').let { s ->
+            when {
+                "thunder" in s -> Sky.STORM
+                "snow" in s || "sleet" in s -> Sky.SNOW
+                "rain" in s || "drizzle" in s -> Sky.RAIN
+                s == "fog" -> Sky.FOG
+                s == "clearsky" -> Sky.CLEAR
+                s == "fair" || s == "partlycloudy" -> Sky.PARTLY
+                else -> Sky.CLOUDY
+            }
+        }
+        val at = hours.indexOfLast { !it.at.isAfter(now) }.coerceAtLeast(0)
+        val cur = hours[at]
+        val local = now.atZone(zone)
+        val day = hours.filter { it.at.atZone(zone).toLocalDate() == local.toLocalDate() }.ifEmpty { hours.take(24) }
+        val what = cur.symbol.substringBefore('_')
+        return Weather(
+            temp = deg(cur.temp), high = deg(maxOf(cur.temp, day.maxOf { it.temp })), low = deg(minOf(cur.temp, day.minOf { it.temp })),
+            sky = sky(cur.symbol),
+            isDay = when { cur.symbol.endsWith("_day") -> true; cur.symbol.endsWith("_night") -> false; else -> local.hour in 7..17 },
+            summary = when (sky(cur.symbol)) {
+                Sky.CLEAR -> "Clear"; Sky.PARTLY -> if (what == "fair") "Mostly clear" else "Partly cloudy"; Sky.CLOUDY -> "Overcast"; Sky.FOG -> "Fog"
+                Sky.RAIN -> if ("heavy" in what) "Heavy rain" else if ("showers" in what) "Showers" else "Rain"
+                Sky.SNOW -> if ("sleet" in what) "Sleet" else "Snow"; Sky.STORM -> "Thunderstorms"
+            },
+            hourly = hours.drop(at + 1).take(5).map { h ->
+                val hr = h.at.atZone(zone).hour
+                HourForecast(when { hr == 0 -> "12 AM"; hr < 12 -> "$hr AM"; hr == 12 -> "12 PM"; else -> "${hr - 12} PM" }, deg(h.temp), sky(h.symbol))
+            },
+            // This service gives amounts, not chances: rain or snow due in the next six hours counts as likely.
+            precipNextHours = if (hours.drop(at).take(6).any { it.rain >= 0.2 }) 70 else 0,
+            windKph = cur.wind * 3.6,
+            elevationM = j["geometry"]["coordinates"][2].dbl,
+        )
+    }
+
+    private suspend fun openMeteo(lat: Double, lon: Double, fahrenheit: Boolean, staleMinutes: Int): Weather {
         val unit = if (fahrenheit) "fahrenheit" else "celsius"
         val url = "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon" +
             "&current=temperature_2m,weather_code,is_day,wind_speed_10m&hourly=temperature_2m,weather_code,precipitation_probability" +
             "&daily=temperature_2m_max,temperature_2m_min,sunrise,sunset&forecast_days=2&timezone=auto&temperature_unit=$unit"
-        val j = Http.get(url, cacheMinutes = 15)
+        val j = Http.get(url, cacheMinutes = 15, staleMinutes = staleMinutes)
         val cur = j["current"]
         val code = cur["weather_code"].int ?: 0
         val isDay = (cur["is_day"].int ?: 1) == 1

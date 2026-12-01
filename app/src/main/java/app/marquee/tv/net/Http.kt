@@ -80,7 +80,17 @@ object Http {
         if (!tmp.renameTo(f)) tmp.delete()
     }
 
-    suspend fun getText(url: String, headers: Map<String, String> = emptyMap(), cacheMinutes: Int = 0): String =
+    /**
+     * [staleMinutes]: when the request fails (no connection, or the service answers with an error), an earlier answer
+     * kept on the TV is returned instead if it is no older than this. For things better shown slightly old than not at all.
+     */
+    suspend fun getText(url: String, headers: Map<String, String> = emptyMap(), cacheMinutes: Int = 0, staleMinutes: Int = 0): String =
+        if (staleMinutes <= 0) fetchText(url, headers, cacheMinutes)
+        else try { fetchText(url, headers, cacheMinutes) } catch (e: IOException) {
+            withContext(Dispatchers.IO) { readDisk(url + headers.hashCode(), staleMinutes * 60_000L)?.body } ?: throw e
+        }
+
+    private suspend fun fetchText(url: String, headers: Map<String, String>, cacheMinutes: Int): String =
         withContext(Dispatchers.IO) {
             val key = url + headers.hashCode()
             val ttl = cacheMinutes * 60_000L
@@ -97,8 +107,8 @@ object Http {
             }
         }
 
-    suspend fun get(url: String, headers: Map<String, String> = emptyMap(), cacheMinutes: Int = 0): JsonElement =
-        json.parseToJsonElement(getText(url, headers + ("Accept" to "application/json"), cacheMinutes))
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap(), cacheMinutes: Int = 0, staleMinutes: Int = 0): JsonElement =
+        json.parseToJsonElement(getText(url, headers + ("Accept" to "application/json"), cacheMinutes, staleMinutes))
 
     suspend fun postForm(url: String, form: Map<String, String>, headers: Map<String, String> = emptyMap()): JsonElement =
         withContext(Dispatchers.IO) {
