@@ -17,8 +17,8 @@ android {
         buildConfigField("String", "UPDATE_TOKEN", "\"${System.getenv("MARQUEE_UPDATE_TOKEN") ?: ""}\"")
         minSdk = 31
         targetSdk = 35
-        versionCode = 51
-        versionName = "0.22.5"
+        versionCode = 52
+        versionName = "0.22.6"
     }
 
     signingConfigs {

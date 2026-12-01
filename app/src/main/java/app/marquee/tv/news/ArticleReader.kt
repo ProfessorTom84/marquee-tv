@@ -20,6 +20,8 @@ data class Article(
     val heroImage: String?,
     val blocks: List<Block>,
     val url: String,
+    /** Not the story itself but a card for it (what the outlet publishes with the headline): OK opens the story's own page. */
+    val preview: Boolean = false,
 ) {
     enum class Kind { PARA, HEADING, IMAGE }
 
@@ -40,7 +42,13 @@ data class Article(
  */
 object ArticleStore {
     @Serializable
-    private data class Entry(val at: Long, val article: Article?)
+    private data class Entry(val at: Long, val article: Article?, val v: Int = 0, val refused: Int = 0)
+
+    /**
+     * Raised whenever the reader gets better at something (pictures, transcripts): what an older reader kept is
+     * read again, instead of staying wrong for the three days it would otherwise be kept.
+     */
+    private const val READER = 2
 
     private const val KEEP_MS = 3L * 24 * 3600_000
     private const val RETRY_MS = 6L * 3600_000
@@ -64,16 +72,19 @@ object ArticleStore {
     /** Whether this link has an answer already; then [article] is the story, or null if it couldn't be read. */
     fun known(link: String): Boolean = entry(link) != null
     fun article(link: String): Article? = entry(link)?.article
+    /** The HTTP code the site refused this page with (403…), or 0 if it didn't refuse it. */
+    fun refused(link: String): Int = entry(link)?.refused ?: 0
 
     private fun entry(link: String): Entry? {
         memory[link]?.let { return it.takeIf(::fresh) }
         val e = runCatching { file(link)?.takeIf { it.exists() }?.readText()?.let { Http.json.decodeFromString(Entry.serializer(), it) } }.getOrNull() ?: return null
+        if (e.v != READER) return null
         memory[link] = e
         return e.takeIf(::fresh)
     }
 
-    fun put(link: String, article: Article?) {
-        val e = Entry(System.currentTimeMillis(), article)
+    fun put(link: String, article: Article?, refused: Int = 0) {
+        val e = Entry(System.currentTimeMillis(), article, READER, refused)
         memory[link] = e
         runCatching { file(link)?.writeText(Http.json.encodeToString(Entry.serializer(), e)) }
     }
@@ -93,7 +104,7 @@ object ArticleReader {
         val html = try {
             Http.getText(link, mapOf("User-Agent" to NewsFeeds.USER_AGENT, "Accept" to "text/html"), cacheMinutes = 0)
         } catch (e: app.marquee.tv.net.HttpException) {
-            ArticleStore.put(link, null); return@withContext null // the site said no: remember that
+            ArticleStore.put(link, null, refused = e.code); return@withContext null // the site said no: remember that
         } catch (e: Exception) {
             return@withContext null // no connection or a timeout: try again next time
         }

@@ -24,6 +24,8 @@ import java.time.format.DateTimeFormatter
 data class Headline(
     val title: String, val source: String, val link: String, val published: Instant?, val image: String? = null,
     val summary: String = "", val byline: String = "",
+    /** The few lines a feed or search gives with the headline, if any. */
+    val blurb: String = "",
 )
 
 enum class NewsCategory(val label: String) {
@@ -72,6 +74,7 @@ object NewsFeeds {
     fun isNyt(url: String) = url.startsWith("https://api.nytimes.com/")
     /** A story Marquee shows only as its summary: OK opens the story's own page in a browser. */
     fun isSummaryOnly(link: String) = link.startsWith("https://www.nytimes.com/")
+    fun isSummaryOnly(link: String, article: Article?) = isSummaryOnly(link) || article?.preview == true
 
     /** The Times' own list of a section's top stories. Each comes with a summary; the story itself is for subscribers. */
     fun parseNyt(json: String): List<Headline> = Http.json.parseToJsonElement(json)["results"].arr.mapNotNull { r ->
@@ -87,7 +90,19 @@ object NewsFeeds {
     fun preview(h: Headline) = Article(
         h.title, h.source, h.byline, h.published?.toString().orEmpty(), h.image,
         listOf(Article.Block.para(h.summary), Article.Block.para("This is the summary ${h.source} publishes with the headline. Press OK to open the story's own page at nytimes.com, which is for subscribers.")),
-        h.link,
+        h.link, preview = true,
+    )
+
+    /**
+     * Outlets that are free to read but whose site turns Marquee's reader away. Marquee doesn't get round that: the
+     * story is listed by its headline, and OK opens its own page in a browser, as the site serves it.
+     */
+    val opensOnItsOwnPage = setOf("Marketplace")
+    fun linkOut(h: Headline) = Article(
+        h.title, h.source, "", h.published?.toString().orEmpty(), h.image,
+        listOfNotNull(h.blurb.takeIf { it.length >= 40 }?.let { Article.Block.para(it) },
+            Article.Block.para("${h.source}'s site doesn't let Marquee read its stories on the TV. Press OK to open this one on its own page.")),
+        h.link, preview = true,
     )
 
     private fun outlets(region: String): Map<NewsCategory, List<Pair<String, String>>> = mapOf(
@@ -107,9 +122,10 @@ object NewsFeeds {
         NewsCategory.ECONOMY to listOf(
             // Marketplace has no feed of its written stories: they are the pages its programmes' own feeds link to,
             // and what a search of marketplace.org finds. Its episodes (audio) are left out.
+            // The search comes first: it gives each story's picture and opening lines, which the programmes' notes don't.
+            "Marketplace" to search("site:marketplace.org", region) + "#only=/story/",
             "Marketplace" to "https://feeds.publicradio.org/public_feeds/marketplace#stories=https://www.marketplace.org/story/",
             "Marketplace" to "https://feeds.publicradio.org/public_feeds/marketplace-morning-report#stories=https://www.marketplace.org/story/",
-            "Marketplace" to search("site:marketplace.org", region) + "#only=/story/",
             "NPR" to "https://feeds.npr.org/1017/rss.xml",
             "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/economy",
             "CNN" to search("site:cnn.com economy", region) + "#only=/economy/",
@@ -231,7 +247,7 @@ object NewsFeeds {
             var title = tag("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
             if (title.endsWith(" - $source")) title = title.removeSuffix(" - $source").trim()
             val link = unwrap(tag("link").orEmpty())
-            Headline(title, source, link, tag("pubDate")?.let(::date), image(item))
+            Headline(title, source, link, tag("pubDate")?.let(::date), image(item), blurb = tag("description").orEmpty().take(400))
         }.toList()
 
     /**
@@ -376,6 +392,7 @@ object NewsBuilder {
         val places = NewsFeeds.placeWords(s.cityName, state)
         val fresh = now.minusSeconds(NewsFeeds.OLDEST_HOURS * 3600)
         val report = java.util.concurrent.CopyOnWriteArrayList<FeedReport>()
+        refusals.clear()
         val candidates = NewsCategory.entries.map { cat ->
             async {
                 val lists = NewsFeeds.feedsFor(cat, s, state).map { (label, url) ->
@@ -426,22 +443,25 @@ object NewsBuilder {
             // One line per outlet, however many feeds and searches its stories were gathered from.
             lastReport = report.groupBy { it.category to it.outlet }.map { (k, parts) ->
                 val answered = parts.filter { it.problem.isBlank() }
-                FeedReport(k.first, k.second, parts.sumOf { it.headlines }, if (answered.isEmpty()) parts.first().problem else "", shown[k] ?: 0)
+                FeedReport(k.first, k.second, parts.sumOf { it.headlines }, if (answered.isEmpty()) parts.first().problem else "", shown[k] ?: 0, refusals[k.second] ?: 0)
             }.sortedBy { it.category.ordinal }
         }
     }
 
     /** How one outlet did the last time the news was built: for the phone setup page, to see why an outlet is missing. */
-    data class FeedReport(val category: NewsCategory, val outlet: String, val headlines: Int, val problem: String, val shown: Int = 0) {
+    data class FeedReport(val category: NewsCategory, val outlet: String, val headlines: Int, val problem: String, val shown: Int = 0, val pagesRefused: Int = 0) {
         val line get() = "${category.label.padEnd(9)} ${outlet.padEnd(16)} " + when {
             problem.isNotBlank() -> problem
             headlines == 0 -> "answered, but with no stories"
             outlet == "Local news" || outlet == "State news" -> "$headlines headlines from the search"
-            shown == 0 -> "$headlines headlines, none shown (its pages turned Marquee away or weren't written articles, or the row was already full)"
+            pagesRefused != 0 && outlet in NewsFeeds.opensOnItsOwnPage -> "$headlines headlines, $shown shown as headlines that open on its own page (its story pages turn Marquee's reader away: HTTP $pagesRefused)"
+            pagesRefused != 0 && shown == 0 -> "$headlines headlines, none shown: its story pages turn Marquee away (HTTP $pagesRefused)"
+            shown == 0 -> "$headlines headlines, none shown (its pages weren't written articles, or the row was already full)"
             else -> "$headlines headlines, $shown shown"
         }
     }
     @Volatile var lastReport: List<FeedReport> = emptyList()
+    private val refusals = java.util.concurrent.ConcurrentHashMap<String, Int>() // outlet → the code its story pages refused with
 
     /**
      * Fills [out] up to [want] stories from [cands] (newest first), opening each to make sure it reads properly.
@@ -474,7 +494,14 @@ object NewsBuilder {
                 async {
                     // A headline that came with its summary is shown as that; its page is never fetched.
                     if (h.summary.isNotBlank()) Triple(h, t, NewsFeeds.preview(h).also { ArticleStore.put(h.link, it) })
-                    else gate.withPermit { Triple(h, t, ArticleReader.read(h.link)) }
+                    else gate.withPermit {
+                        val a = ArticleReader.read(h.link)
+                        val code = ArticleStore.refused(h.link)
+                        if (code != 0) refusals[h.source] = code
+                        // Refused, by an outlet that is free to read: listed by its headline, to open on its own page
+                        // (and kept, with the refusal, so that card opens and the page isn't asked for again).
+                        Triple(h, t, a ?: if (code != 0 && h.source in NewsFeeds.opensOnItsOwnPage) NewsFeeds.linkOut(h).also { ArticleStore.put(h.link, it, refused = code) } else null)
+                    }
                 }
             }.awaitAll().forEach { (h, t, a) ->
                 // Stories kept from before are checked again: a transcript read last week is still a transcript.
@@ -485,7 +512,7 @@ object NewsBuilder {
                     out += Story(
                         cat, h.title, h.source.takeIf { it != "Local news" && it != "State news" } ?: a.site, h.link, h.published?.toEpochMilli(),
                         listOf(a.heroImage, a.blocks.firstOrNull { it.kind == Article.Kind.IMAGE }?.url, h.image).firstOrNull { it != null && !ArticleReader.isStandInImage(it) },
-                        a.blocks.firstOrNull { it.kind == Article.Kind.PARA }?.text.orEmpty().take(260),
+                        a.blocks.firstOrNull { it.kind == Article.Kind.PARA }?.text.orEmpty().take(260).takeIf { !a.preview || h.summary.isNotBlank() || h.blurb.length >= 40 }.orEmpty(),
                     )
                 }
             }

@@ -62,7 +62,7 @@ fun ArticleScreen(vm: MarqueeVm, @Suppress("UNUSED_PARAMETER") nav: Nav, story: 
         val a = vm.readArticle(story.link)
         if (a == null) failed = true else article = a
     }
-    ArticleContent(story, article, failed, onOpenPage = if (NewsFeeds.isSummaryOnly(story.link)) { { vm.app.apps.openWebPage(story.link) } } else null)
+    ArticleContent(story, article, failed, onOpenPage = if (NewsFeeds.isSummaryOnly(story.link, article)) { { vm.app.apps.openWebPage(story.link) } } else null)
 }
 
 /** What the reader shows (separate from the loading, so it can be previewed and tested). */

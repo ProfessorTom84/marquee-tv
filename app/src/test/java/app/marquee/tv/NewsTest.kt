@@ -2,6 +2,7 @@ package app.marquee.tv
 
 import app.marquee.tv.data.Settings
 import app.marquee.tv.news.Headline
+import app.marquee.tv.news.NewsBuilder
 import app.marquee.tv.news.NewsCategory
 import app.marquee.tv.news.NewsFeeds
 import org.junit.Assert.assertEquals
@@ -124,6 +125,20 @@ class NewsTest {
         // Dated by its own address, so an old story an episode points back at stays old.
         assertEquals(Instant.parse("2026-10-09T17:00:00Z"), out[1].published)
         assertTrue(out.all { NewsFeeds.isStoryLink(it.link) })
+    }
+
+    @Test fun anOutletThatRefusesTheReaderIsListedToOpenOnItsOwnPage() {
+        assertTrue("Marketplace" in NewsFeeds.opensOnItsOwnPage)
+        val lines = "Hiring has been slow for two years, but new figures suggest employers are starting to add staff again."
+        val a = NewsFeeds.linkOut(Headline("Is the labor market changing?", "Marketplace", "https://www.marketplace.org/story/2026/11/30/x", null, "https://img/x.jpg", blurb = lines))
+        // The search's opening lines and where the story is; flagged so OK opens the page; nothing from the page itself.
+        assertEquals(listOf(lines, "Marketplace's site doesn't let Marquee read its stories on the TV. Press OK to open this one on its own page."), a.blocks.map { it.text })
+        assertTrue(a.preview && NewsFeeds.isSummaryOnly(a.url, a) && !NewsFeeds.isSummaryOnly("https://www.npr.org/x", null))
+        assertEquals(1, NewsFeeds.linkOut(Headline("A headline with nothing else", "Marketplace", "https://www.marketplace.org/story/2026/11/30/y", null)).blocks.size)
+        // What the phone setup page says about it.
+        val r = NewsBuilder.FeedReport(NewsCategory.ECONOMY, "Marketplace", 290, "", shown = 3, pagesRefused = 403)
+        assertTrue(r.line, r.line.contains("3 shown as headlines that open on its own page") && r.line.contains("HTTP 403"))
+        assertTrue(NewsBuilder.FeedReport(NewsCategory.TECH, "Some Site", 20, "", 0, 403).line.contains("none shown: its story pages turn Marquee away (HTTP 403)"))
     }
 
     @Test fun foxAndTheBbcAreNeverShown() {
