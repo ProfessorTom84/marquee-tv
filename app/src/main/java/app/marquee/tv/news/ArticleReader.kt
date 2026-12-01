@@ -195,7 +195,8 @@ object ArticleReader {
     }
 
     private fun abs(doc: Document, u: String): String? =
-        runCatching { java.net.URI(doc.location()).resolve(u.trim()).toString() }.getOrNull()?.takeIf { it.startsWith("http") }
+        // Some sites put characters in a picture's address that a strict reading rejects (Gothamist: "fill-1200x650|format-webp").
+        runCatching { java.net.URI(doc.location()).resolve(u.trim().replace("|", "%7C").replace(" ", "%20")).toString() }.getOrNull()?.takeIf { it.startsWith("http") }
 
     /** The best source for an image: lazy-loading attributes first, then the widest srcset entry, then src. */
     private fun imageUrl(doc: Document, img: Element): String? {

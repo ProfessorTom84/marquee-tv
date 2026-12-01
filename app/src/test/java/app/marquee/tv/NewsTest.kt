@@ -75,7 +75,7 @@ class NewsTest {
         NewsCategory.entries.filter { it != NewsCategory.LOCAL && it != NewsCategory.STATE }
             .forEach { assertTrue(it.name, NewsFeeds.feedsFor(it, brooklyn, "New York").size >= 3) }
         // The economy has its own row, led by public radio's economics desks.
-        assertEquals(listOf("Marketplace", "NPR", "PBS NewsHour", "CNN"), NewsFeeds.feedsFor(NewsCategory.ECONOMY, brooklyn, "New York").map { it.first })
+        assertEquals(listOf("Marketplace", "NPR", "PBS NewsHour", "CNN"), NewsFeeds.feedsFor(NewsCategory.ECONOMY, brooklyn, "New York").map { it.first }.distinct())
         // Public media leads every national row, and nothing is asked of Fox or the BBC.
         NewsFeeds.national("US").forEach { (cat, feeds) ->
             assertTrue(cat.name, feeds.first().first in setOf("NPR", "Marketplace"))
@@ -88,7 +88,8 @@ class NewsTest {
         assertTrue(NewsFeeds.national("US").values.flatten().none { NewsFeeds.isNyt(it.second) })
         val withKey = NewsFeeds.national("US", "k1")
         NewsCategory.entries.filter { it != NewsCategory.LOCAL && it != NewsCategory.STATE }.forEach { assertEquals(it.name, NewsFeeds.NYT, withKey[it]!![2].first) }
-        assertEquals("https://api.nytimes.com/svc/topstories/v2/business.json?api-key=k1#only=/economy/", withKey[NewsCategory.ECONOMY]!![2].second)
+        assertEquals("https://api.nytimes.com/svc/topstories/v2/technology.json?api-key=k1", withKey[NewsCategory.TECH]!![2].second)
+        assertTrue(withKey[NewsCategory.ECONOMY]!!.any { it.second == "https://api.nytimes.com/svc/topstories/v2/business.json?api-key=k1#only=/economy/" })
 
         val list = NewsFeeds.parseNyt("""{"status":"OK","results":[
             {"section":"us","title":"A Storm Reaches the Coast","abstract":"Heavy rain is expected through Tuesday.","url":"https://www.nytimes.com/2026/11/30/us/storm.html",
@@ -106,6 +107,23 @@ class NewsTest {
         assertTrue(a.blocks[1].text.contains("Press OK to open the story's own page at nytimes.com"))
         assertTrue(NewsFeeds.isSummaryOnly(h.link) && !NewsFeeds.isSummaryOnly("https://www.npr.org/x"))
         assertEquals(2, a.blocks.size)
+    }
+
+    @Test fun marketplaceStoriesComeFromItsProgrammesNotes() {
+        val feed = """<rss><channel><item><title>Bitcoin plunges to four-year low</title><link>https://www.marketplace.org/episode/2026/11/30/bitcoin-plunges</link>
+            <description><![CDATA[<p>Plus:</p><ul>
+              <li><a href="https://www.marketplace.org/story/2026/11/30/why-the-job-hunt-feels-painful" class="default">Why the job hunt feels particularly painful for Gen Z</a></li>
+              <li><a href="https://www.marketplace.org/story/2026/10/09/cleanup-of-beaches#americas-dirtiest" class="default">America&#8217;s dirtiest beaches are the toughest to reach</a></li>
+              <li><a href="https://www.marketplace.org/story/2026/11/30/why-the-job-hunt-feels-painful">The same story again, linked twice</a></li>
+              <li><a href="https://www.marketplace.org/episode/2026/11/29/another-episode">An episode, which is audio and not a story</a></li>
+              <li><a href="https://www.marketplace.org/story/2026/11/30/x">Listen</a></li>
+            </ul>]]></description><pubDate>Mon, 30 Nov 2026 23:35:00 +0000</pubDate></item></channel></rss>"""
+        val out = NewsFeeds.parseLinkedStories(feed, "Marketplace", "https://www.marketplace.org/story/")
+        assertEquals(listOf("Why the job hunt feels particularly painful for Gen Z", "America’s dirtiest beaches are the toughest to reach"), out.map { it.title })
+        assertEquals("https://www.marketplace.org/story/2026/10/09/cleanup-of-beaches", out[1].link)
+        // Dated by its own address, so an old story an episode points back at stays old.
+        assertEquals(Instant.parse("2026-10-09T17:00:00Z"), out[1].published)
+        assertTrue(out.all { NewsFeeds.isStoryLink(it.link) })
     }
 
     @Test fun foxAndTheBbcAreNeverShown() {

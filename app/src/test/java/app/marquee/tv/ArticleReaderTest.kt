@@ -22,6 +22,9 @@ class ArticleReaderTest {
             image = "https://media.npr.org/include/images/facebook-default-wide-s1400-c100.jpg")
         val a = ArticleReader.extract(written, "https://www.npr.org/2026/12/01/nx-s1-3/jobs")!!
         assertEquals(4, a.blocks.size)
+        // A picture's address with a character a strict reading rejects is still used (Gothamist).
+        val gothamist = page("<p>First, $said</p><p>Second, $said</p><p>Third, $said</p><p>Fourth, $said</p>", image = "https://api-prod.gothamist.com/images/330684/fill-1200x650|format-webp|webpquality-85/")
+        assertEquals("https://api-prod.gothamist.com/images/330684/fill-1200x650%7Cformat-webp%7Cwebpquality-85/", ArticleReader.extract(gothamist, "https://gothamist.com/news/x")!!.heroImage)
         // The outlet's own logo is not the story's picture.
         assertNull(a.heroImage)
         assertTrue(ArticleReader.isStandInImage("https://example.org/assets/logo-share.png") && !ArticleReader.isStandInImage("https://npr.brightspotcdn.com/ab/cd/photo.jpg"))

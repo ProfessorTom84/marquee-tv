@@ -105,7 +105,11 @@ object NewsFeeds {
         ),
         // The economy as it reaches people (jobs, prices, housing), led by public radio's economics desks.
         NewsCategory.ECONOMY to listOf(
-            "Marketplace" to "https://www.marketplace.org/feed/",
+            // Marketplace has no feed of its written stories: they are the pages its programmes' own feeds link to,
+            // and what a search of marketplace.org finds. Its episodes (audio) are left out.
+            "Marketplace" to "https://feeds.publicradio.org/public_feeds/marketplace#stories=https://www.marketplace.org/story/",
+            "Marketplace" to "https://feeds.publicradio.org/public_feeds/marketplace-morning-report#stories=https://www.marketplace.org/story/",
+            "Marketplace" to search("site:marketplace.org", region) + "#only=/story/",
             "NPR" to "https://feeds.npr.org/1017/rss.xml",
             "PBS NewsHour" to "https://www.pbs.org/newshour/feeds/rss/economy",
             "CNN" to search("site:cnn.com economy", region) + "#only=/economy/",
@@ -229,6 +233,19 @@ object NewsFeeds {
             val link = unwrap(tag("link").orEmpty())
             Headline(title, source, link, tag("pubDate")?.let(::date), image(item))
         }.toList()
+
+    /**
+     * The written stories a programme's feed links to: each episode's notes list its stories as links. The date is
+     * the one in the story's address (/story/2026/11/30/…), since an episode can point back at an older story.
+     */
+    fun parseLinkedStories(xml: String, source: String, prefix: String): List<Headline> =
+        Regex("href=\"(${Regex.escape(prefix)}[^\"#?]+)[^\"]*\"[^>]*>(.*?)</a>", RegexOption.DOT_MATCHES_ALL).findAll(decode(xml)).mapNotNull { m ->
+            val title = clean(m.groupValues[2]).takeIf { it.length >= 12 } ?: return@mapNotNull null
+            val day = Regex("/(\\d{4})/(\\d{2})/(\\d{2})/").find(m.groupValues[1])?.let { d ->
+                runCatching { java.time.LocalDate.of(d.groupValues[1].toInt(), d.groupValues[2].toInt(), d.groupValues[3].toInt()).atTime(17, 0).toInstant(java.time.ZoneOffset.UTC) }.getOrNull()
+            }
+            Headline(title, source, m.groupValues[1], day)
+        }.distinctBy { it.link }.toList()
 
     /** A picture from the feed item: media:thumbnail / media:content, an image enclosure, or the search feed's image. */
     private fun image(item: String): String? {
@@ -364,11 +381,14 @@ object NewsBuilder {
                 val lists = NewsFeeds.feedsFor(cat, s, state).map { (label, url) ->
                     async {
                         val only = url.substringAfter("#only=", "")
-                        val address = url.substringBefore("#only=")
+                        val stories = url.substringAfter("#stories=", "")
+                        val address = url.substringBefore('#')
                         var problem = ""
                         runCatching {
                             if (NewsFeeds.isNyt(address)) NewsFeeds.parseNyt(Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 30))
-                            else NewsFeeds.parse(Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20), label)
+                            else Http.getText(address, mapOf("User-Agent" to NewsFeeds.USER_AGENT), cacheMinutes = 20).let { xml ->
+                                if (stories.isNotEmpty()) NewsFeeds.parseLinkedStories(xml, label, stories) else NewsFeeds.parse(xml, label)
+                            }
                         }
                             .getOrElse { e -> problem = (e as? app.marquee.tv.net.HttpException)?.let { "turned Marquee away (HTTP ${it.code})" } ?: "no answer (${e.javaClass.simpleName})"; emptyList() }
                             .filter { only.isEmpty() || it.link.contains(only) }
@@ -403,7 +423,11 @@ object NewsBuilder {
             }
         }.awaitAll().filter { it.stories.isNotEmpty() }.also { sections ->
             val shown = sections.flatMap { sec -> sec.stories.map { sec.category to it.source } }.groupingBy { it }.eachCount()
-            lastReport = report.sortedBy { it.category.ordinal }.map { it.copy(shown = shown[it.category to it.outlet] ?: 0) }
+            // One line per outlet, however many feeds and searches its stories were gathered from.
+            lastReport = report.groupBy { it.category to it.outlet }.map { (k, parts) ->
+                val answered = parts.filter { it.problem.isBlank() }
+                FeedReport(k.first, k.second, parts.sumOf { it.headlines }, if (answered.isEmpty()) parts.first().problem else "", shown[k] ?: 0)
+            }.sortedBy { it.category.ordinal }
         }
     }
 
@@ -413,7 +437,7 @@ object NewsBuilder {
             problem.isNotBlank() -> problem
             headlines == 0 -> "answered, but with no stories"
             outlet == "Local news" || outlet == "State news" -> "$headlines headlines from the search"
-            shown == 0 -> "$headlines headlines, none shown (not readable as articles, older than three days, or the row was already full)"
+            shown == 0 -> "$headlines headlines, none shown (its pages turned Marquee away or weren't written articles, or the row was already full)"
             else -> "$headlines headlines, $shown shown"
         }
     }
@@ -429,11 +453,16 @@ object NewsBuilder {
         var pending = cands
         var tried = 0
         val limit = want * 3
+        // An outlet whose first three stories all couldn't be read (it is turning Marquee away, or publishes only
+        // audio) is left alone for the rest of this row, so it can't use up the tries the other outlets need.
+        val read = HashMap<String, Int>(); val unread = HashMap<String, Int>()
+        fun givenUp(source: String) = source != "Local news" && source != "State news" && (read[source] ?: 0) == 0 && (unread[source] ?: 0) >= 3
         while (out.size < want && pending.isNotEmpty() && tried < limit) {
             val batch = mutableListOf<Pair<Headline, Set<String>>>(); val later = mutableListOf<Headline>()
             for (h in pending) {
                 val t = NewsFeeds.topic(h.title, places)
                 when {
+                    givenUp(h.source) -> Unit
                     have.any { NewsFeeds.sameTopic(t, it) } -> Unit // already have this topic
                     batch.size < want - out.size && batch.none { NewsFeeds.sameTopic(t, it.second) } -> batch += h to t
                     else -> later += h
@@ -449,7 +478,9 @@ object NewsBuilder {
                 }
             }.awaitAll().forEach { (h, t, a) ->
                 // Stories kept from before are checked again: a transcript read last week is still a transcript.
-                if (a != null && !NewsFeeds.isUnwanted(a.site, h.link) && !ArticleReader.isTranscript(a.blocks)) {
+                val ok = a != null && !NewsFeeds.isUnwanted(a.site, h.link) && !ArticleReader.isTranscript(a.blocks)
+                (if (ok) read else unread).merge(h.source, 1, Int::plus)
+                if (a != null && ok) {
                     have += t
                     out += Story(
                         cat, h.title, h.source.takeIf { it != "Local news" && it != "State news" } ?: a.site, h.link, h.published?.toEpochMilli(),
